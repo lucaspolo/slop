@@ -3251,13 +3251,94 @@ function montarVisitaPopo(){
   motoPopo.coracao = malha(v.build(1 / 60, { origin: [0.5, 0, 0.5] })); motoPopo.coracao.visible = false; motoPopo.coracao.position.set(-0.1, 0.95, 0.3); motoPopo.g.add(motoPopo.coracao);
   popoAPe = new Porco(COR.popo, COR.popoBolso, 'popo', MODELO_POPO); popiAPe = new Porco(COR.popi, COR.popiBolso, 'popi', MODELO_POPI);
   for (const p of [popoAPe, popiAPe]){ pickaveis.splice(pickaveis.indexOf(p.g), 1); p.g.scale.setScalar(ESCALA_POPO); p.vel = 2.4; p.g.visible = false; scene.add(p.g); }
+  // as malas e o rolo de massa da mudança (nível 71), amarrados atrás do sidecar
+  motoPopo.malas = malha(geo('malasPopo', () => vMalasPopo().build(ESC_MOTO_POPO, { origin: [0.5, 0, 0.5] }))); motoPopo.malas.position.set(-0.27, 0.27, 0.27); motoPopo.malas.visible = false; motoPopo.g.add(motoPopo.malas);
+}
+function vMalasPopo(){
+  const v = new Vox();
+  v.box(-3, 0, -3, 3, 5, 0, 0x8a5a36); v.box(-3, 0, -3, 3, 0, 0, 0x6b4428); v.box(-1, 6, -2, 1, 6, -1, 0x3b2a20);
+  v.box(-2, 0, 1, 2, 4, 4, 0xe0408a); v.box(-2, 2, 1, 2, 2, 4, 0xfad0e2);
+  v.box(-4, 6, 1, 4, 7, 2, 0xd9bf8c); v.set(-5, 6, 1, 0x8a5a36); v.set(5, 6, 1, 0x8a5a36);
+  return v;
 }
 function limparVisitaPopo(){
   if (cafe) limparCafe();
   const M = motoPopo; M.g.visible = false; M.coracao.visible = false; M.g.position.y = 0; M.g.rotation.x = 0;
-  M.popo.g.visible = M.popi.g.visible = true; M.popi.aceno = 0;
-  for (const p of [popoAPe, popiAPe]){ p.g.visible = false; p.pontos = []; p.aoChegar = null; p.estado = 'parado'; p.sentado = 0; p.pulo = 0; p.aceno = 0; p.ferramenta(null); }
+  M.popo.g.visible = M.popi.g.visible = true; M.popi.aceno = 0; if (M.malas) M.malas.visible = false;
+  for (const p of [popoAPe, popiAPe]){ p.g.visible = false; p.pontos = []; p.aoChegar = null; p.estado = 'parado'; p.sentado = 0; p.pulo = 0; p.aceno = 0; p.ferramenta(null); p.trab = null; }
   ed.aceno = 0;
+}
+// ================= o Popo e a Popi moram na fazenda (o Lucas pediu, nível 71): voltam do curso intensivo de culinária da
+// Vovó e do Patrinho e cuidam das fábricas dos pedidos. A Popi fica com a padaria e a cozinha de doces (e o fubá do moinho,
+// quando a padaria precisa); o Popo com a oficina de borracha, a fábrica de barras e a chocolateria. Eles vão pondo nas
+// fábricas o que os pedidos pedem, conforme os ingredientes chegam no celeiro, começando pelo pedido que tem menos faltando
+// (planoChefs), e recolhem o que fica pronto. De noite vão dormir na casa (horaDeDormir) e de manhã voltam. A moto fica
+// estacionada do lado da casa (S.motoVaga). De graça: são da família
+const MORA_POPO = { nivel: 71, moto: 1.8, pensa: 1.4, chance: 0.35 };
+let moraPulou = false, motoAndando = null, moradoresMontados = false;
+const FALAS_CINE_POPO_MORA = [
+  ['ed', 'Ed', 'Popo! Popi! E essas malas na moto?'],
+  ['popo', 'Popo', 'Fizemos o curso intensivo de culinária da Vovó e do Patrinho, agora podemos te ajudar.'],
+  ['popi', 'Popi', 'Vamos morar aqui e cuidar de tudo.'],
+  ['ed', 'Ed', 'Morar aqui?! Que alegria! Tem lugar na casa para vocês dois.', null, 'ri'],
+  ['popi', 'Popi', 'Eu fico com a padaria e a cozinha de doces. Capricho é comigo.'],
+  ['popo', 'Popo', 'E eu com a oficina de borracha, a fábrica de barras e a chocolateria.'],
+  ['popi', 'Popi', 'A gente vai fazendo as encomendas dos pedidos conforme os ingredientes chegarem no celeiro.'],
+  ['popo', 'Popo', 'Começando sempre pelo pedido que estiver mais perto de ficar pronto.'],
+  ['ed', 'Ed', 'E se faltar fubá para o bolo?'],
+  ['popi', 'Popi', 'Eu passo no moinho e faço. Só não me peça para plantar o milho!'],
+  ['ed', 'Ed', 'Combinado! E de noite?'],
+  ['popo', 'Popo', 'De noite a gente dorme, igual todo mundo. As fábricas trabalham sozinhas.'],
+  ['popi', 'Popi', 'E de manhã, bem cedinho, a gente volta para o batente.'],
+  ['ed', 'Ed', 'Bem-vindos à Fazenda Joli Pig!', null, 'ri'],
+  ['popo', 'Popo', 'Vou guardar a moto do lado da casa. Popi, vai na frente!'],
+];
+// a vaga da moto: o gramado livre mais perto da porta da casa, do lado dela (até a fileira da parede da frente); a frente da
+// porta fica livre, porque é onde o Ed, o Hud e o Dani se despedem na hora de nanar e onde vai a mesa do cafezinho
+function vagaDaMoto(){
+  const [px, pz] = HUD_PORTA; let melhor = null, dm = Infinity;
+  for (const lado of [true, false]) {
+    for (let z = 0; z <= 10; z++) for (let x = 0; x <= 14; x++){
+      if ((lado && z > 4) || tipo(x, z) !== 'grama' || !andavel(x, z) || !livreParaEnfeite(x, z)) continue;
+      const d = Math.hypot(x + 0.5 - px, z + 0.5 - pz); if (d < dm){ dm = d; melhor = [x, z]; }
+    }
+    if (melhor) break;
+  }
+  return melhor || [9, 7];
+}
+function estacionarMoto(){
+  const M = motoPopo, v = S.motoVaga; if (!M || !v) return;
+  M.g.visible = true; M.popo.g.visible = M.popi.g.visible = false; M.malas.visible = false; M.coracao.visible = false;
+  M.g.position.set(v[0] + 0.5, 0, v[1] + 0.5); M.g.rotation.set(0, -Math.PI / 2, 0);
+}
+// o Popo leva a moto da estrada até a vaga, pelos caminhos
+function iniciarMotoParaVaga(){
+  const M = motoPopo, [vx, vz] = S.motoVaga, x0 = M.g.position.x;
+  const pts = [[PARADA, Z_ESTRADA], [PARADA, Z_CERCA + 0.4], [PARADA, Z_CERCA - 0.4]];
+  const r = rota(Math.floor(PARADA), Math.floor(Z_CERCA - 0.4), vx, vz);
+  if (r && r.length){ r.pop(); pts.push(...r); }
+  pts.push([vx + 0.5, vz + 0.5]);
+  M.g.visible = true; M.popo.g.visible = true; M.popi.g.visible = false; M.malas.visible = true; popoAPe.g.visible = false;
+  motoAndando = { pts, i: 0, x: x0 };
+  M.g.position.set(x0, 0, Z_ESTRADA);
+}
+function atualizarMotoChef(dt){
+  const A = motoAndando, M = motoPopo, p = M.g.position;
+  let passo = MORA_POPO.moto * dt;
+  while (passo > 0 && A.i < A.pts.length){
+    const [tx, tz] = A.pts[A.i], dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
+    if (d < 1e-4){ A.i++; continue; }
+    M.g.rotation.y = Math.atan2(-dz, dx);
+    const k = Math.min(passo, d); p.x += dx / d * k; p.z += dz / d * k; passo -= k;
+    if (k >= d) A.i++;
+  }
+  p.y = Math.abs(Math.sin(performance.now() / 60)) * 0.01;
+  if (A.i >= A.pts.length){
+    // chegou: o Popo desce do lado da moto e vai trabalhar
+    motoAndando = null; estacionarMoto();
+    const P = popoAPe; P.g.visible = true; P.estado = 'parado'; P.pontos = []; P.sentado = 0; P.vestirTraje('cozinheiro');
+    P.colocar(S.motoVaga[0] + 0.5, S.motoVaga[1] + 1.05); P.pulo = 0.3; CHEFS.popo.pensa = 0.5;
+  }
 }
 // o barulhinho do motor da motinha
 const motorPopo = c => { if ((c.tMotor = (c.tMotor || 0) - 1 / 60) <= 0){ c.tMotor = 0.11; Som.tom(rnd(85, 105), 0.1, 'sawtooth', 0.012, 120); } };
@@ -16133,7 +16214,20 @@ function vBoloLucia(){
   v.box(3, 4, 0, 3, 7, 0, 0xe0408a); v.set(3, 8, 0, 0xffb020);
   return v;
 }
-const ENC_LUCIA = { milton: { p: () => milton, pares: LU_ENC_MILTON }, pelucio: { p: () => pelucio, pares: LU_ENC_PELUCIO }, hud: { p: () => irmaoHud, pares: LU_ENC_HUD }, dani: { p: () => irmaoDani, pares: LU_ENC_DANI } };
+// o Popo e a Popi, depois que vêm morar na fazenda (nível 71)
+const LU_ENC_POPI = [['Popi! Me ensina a fazer bolo?', 'Ensino! Primeiro, uma forminha do seu tamanho.'], ['Que avental lindo, Popi!', 'Obrigada! A Vovó que me deu.'], ['Sobrou migalha de bolo pro hostel?', 'Sempre sobra! Separei uma para cada nano.'],
+  ['Popi, você cozinha melhor que o tomada!', 'Shhh! Ele está ouvindo.'], ['Faz um pão de queijo nano?', 'Faço! Do tamanho de uma ervilha.'], ['Posso lamber a colher?', 'Pode, mas sem contar pro Popo.'], ['O cheiro da padaria chega no hostel!', 'Então avisa as nanos que o lanche está vindo.'],
+  ['Você mora na casa do tomada agora?', 'Moro! E a cama é quentinha.'], ['Me contrata de ajudante?', 'Contratada! Você mexe o açúcar.'], ['A geleia de morango é a melhor!', 'É receita da Vovó, com um segredinho.'], ['Qual é o segredo da goiabada?', 'Paciência e uma colher de pau gigante.'],
+  ['Popi, o Popo ronca?', 'Igual trator! Mas eu durmo de tampão.'], ['Bolo de fubá pro meu aniversário?', 'Já está anotado no meu caderninho.'], ['Você fez curso com a Vovó?', 'Curso intensivo! Ela é bem exigente.'], ['As nanos querem visitar a cozinha!', 'Podem vir, mas lavem as mãozinhas.'],
+  ['Me dá uma uva-passa?', 'Dou, mas ela é maior que a sua cabeça.'], ['Que forno grande!', 'Cabe o hostel inteiro, mas não vou testar.'], ['Popi, você é a irmã mais velha?', 'Sou! E a mais organizada, também.'], ['Quanto açúcar vai no doce?', 'O tanto que faz a gente sorrir.'],
+  ['Posso dormir na sua forminha?', 'Só se não for dia de bolo!'], ['O Popo ajuda na cozinha?', 'Ajuda a provar. Muito.']];
+const LU_ENC_POPO = [['Popo! Me leva na motinha?', 'Levo! Você vai no sidecar, de capacete de tampinha.'], ['Que bola de borracha enorme!', 'Para você é um planeta, né?'], ['Me dá um bombom?', 'Dou um pedacinho. Um bombom inteiro é maior que você!'],
+  ['Popo, você sabe fazer foguete?', 'Sei fazer bota. Foguete é com você.'], ['O chocolate é pras nanos?', 'É pro pedido, mas sempre cai uma lasquinha.'], ['Posso apertar o botão da máquina?', 'Pode, mas segura firme!'], ['Seu chapéu de cozinheiro está torto!', 'É o estilo, Lúcia. Estilo.'],
+  ['Popo, a borracha tem cheiro de quê?', 'De pneu novo. Pergunta pra motinha.'], ['Me faz uma bota nano?', 'Faço! Do tamanho de um dedal.'], ['Você mora aqui agora?', 'Moro! A moto também, do lado da casa.'], ['O tomada disse que você come os bombons!', 'Mentira! Só provo para ver se está bom.'],
+  ['Que avental bonito!', 'Combina com a jardineira, né?'], ['A fábrica de barras faz muito barulho!', 'É música de chocolate, Lúcia.'], ['Popo, me ensina a cozinhar?', 'Primeira lição: nunca coma a massa crua. Segunda: às vezes coma.'],
+  ['As nanos querem conhecer a chocolateria!', 'Podem vir, mas sem nadar no chocolate.'], ['Você ronca alto, sabia?', 'Quem ronca é a motinha, eu só ajudo.'], ['Que força para carregar esses sacos!', 'É o treino da Vovó: dez sacos antes do café.'],
+  ['Me leva no seu chapéu?', 'Sobe, mas não puxa a aba.'], ['Popo, vocês dormem cedo!', 'Quem acorda cedo faz mais bombom.'], ['O cacau é amargo?', 'Amargo que só! Por isso a gente põe açúcar.'], ['Valeu por cuidar dos pedidos!', 'Família é para isso, Lúcia.']];
+const ENC_LUCIA = { milton: { p: () => milton, pares: LU_ENC_MILTON }, pelucio: { p: () => pelucio, pares: LU_ENC_PELUCIO }, hud: { p: () => irmaoHud, pares: LU_ENC_HUD }, dani: { p: () => irmaoDani, pares: LU_ENC_DANI }, popo: { p: () => moraPopo() ? popoAPe : null, pares: LU_ENC_POPO }, popi: { p: () => moraPopo() ? popiAPe : null, pares: LU_ENC_POPI } };
 // quem pode receber a visita: no chão, sem estar sentado, montado ou no balanço
 const livreParaLucia = P => !!P && P.g.visible && !P.alt && !P.sentado && !P.montado && !P.giro && ['parado', 'trabalhando', 'andando'].includes(P.estado);
 // onde ela fica na conversa: do lado dele que está virado para a câmera, um pouco de lado, para não sumir atrás dele
@@ -23990,6 +24084,7 @@ function itensFabrica(id){
   else r.estado = st.feitos.length ? 'Terminou! Recolha o que ficou pronto.' : naFila ? 'O Ed está levando os ingredientes.' : (st.repetir ? `Esperando ingredientes para ${RECEITAS[st.repetir].nome.toLowerCase()}.` : 'Parado. Escolha o que fazer:');
   if (st.repetir) r.estado += ` Repete ${RECEITAS[st.repetir].nome.toLowerCase()}.`;
   if (st.esteira) r.estado += ' Esteira para o celeiro.';
+  { const ch = chefDaFab(id); if (ch) r.estado = `${ch === 'popi' ? 'A Popi' : 'O Popo'} cuida desta fábrica nos pedidos. ${r.estado}`; }
   // as vagas: fazendo (todas ao mesmo tempo), o Ed levando os ingredientes, ou livre
   const icReceita = rid => { const sai = Object.keys(RECEITAS[rid].sai)[0]; return icone(sai === 'racao' ? 'racao' : sai); };
   let vagas = '';
@@ -30043,6 +30138,7 @@ const CENAS = {
     iniciar(c){
       caminhaoE.estado = 'cine';
       cam.azAlvo = azPerto(Math.PI / 4);
+      pararChefs();
       const M = motoPopo; M.g.visible = true; M.coracao.visible = false; naEstrada(M.g, -5); M.popo.g.visible = M.popi.g.visible = true; M.popi.aceno = 0;
       // a mesa do cafezinho fica pronta, mas só aparece quando eles chegam nela
       const [lx, lz, piquenique] = lugarCafe() || CAFE_LUGARES[0];
@@ -30072,7 +30168,7 @@ const CENAS = {
             c.ini = true; c.chegou = 0;
             const x = M.g.position.x;
             M.popo.g.visible = M.popi.g.visible = false;
-            for (const p of [popoAPe, popiAPe]){ p.g.visible = true; p.estado = 'parado'; p.pontos = []; p.sentado = 0; }
+            for (const p of [popoAPe, popiAPe]){ p.g.visible = true; p.estado = 'parado'; p.pontos = []; p.sentado = 0; p.vestirTraje(null); }
             popoAPe.colocar(x - 0.15, Z_ESTRADA - 0.45); popiAPe.colocar(x - 0.15, Z_ESTRADA + 0.55);
             popoAPe.pulo = popiAPe.pulo = 0.35;
             const ate = [[PARADA, Z_CERCA + 0.4], [PARADA, Z_CERCA - 0.4]];
@@ -30133,6 +30229,90 @@ const CENAS = {
     fimDasFalas(c){ $('cineDialogo').hidden = true; c.passo = 'pp-parte'; c.t = 0; c.ini = false; },
     pular(){ ed.trab = null; ed.pontos = []; ed.aoChegar = null; ed.estado = 'parado'; limparVisitaPopo(); },
     fim(){ limparVisitaPopo(); S.viuCinePopo = true; aviso('O Popo e a Popi prometeram voltar um dia para ajudar na fazenda!', 'grande', 4.5); },
+    restaurar(){ limparVisitaPopo(); },
+  },
+  // o Popo e a Popi voltam para morar (veja MORA_POPO): a moto chega com as malas, os dois descem de chapéu de cozinheiro,
+  // contam do curso e de como vão ajudar, a Popi vai para a padaria e o Popo volta para a moto, que ele leva para o lado da casa
+  popoMora: {
+    flag: 'viuCinePopoMora', nivel: () => MORA_POPO.nivel, musica: 'popo', icone: 'popi', falas: FALAS_CINE_POPO_MORA,
+    titulo: 'O Popo e a Popi vêm morar na fazenda', desc: 'Depois do curso de culinária da Vovó e do Patrinho, os irmãos mais velhos chegam para cuidar das fábricas.',
+    trancada: `acontece no nível ${MORA_POPO.nivel}, de dia`,
+    pronta: () => nivel() >= MORA_POPO.nivel && !!S.viuCinePopo && periodo().id !== 'noite' && voo.estado === 'fora',
+    podeRever: () => (voo.estado !== 'fora' ? 'Dá para rever quando o Milton decolar.' : null),
+    foco(c){
+      const M = motoPopo.g.position;
+      if (c.passo === 'pm-chega') return new THREE.Vector3(Math.max(M.x, PARADA - 3), 0.35, (Z_ESTRADA + Z_CERCA) / 2 - 0.3);
+      return new THREE.Vector3(PARADA + 0.1, 0.35, Z_CERCA - 0.4);
+    },
+    vista: c => (telaEstreita() ? 7 : c.passo === 'pm-chega' ? 5.4 : 4.8),
+    ambiente(dt){ const M = motoPopo, t = performance.now() / 1000; if (M.g.visible){ M.popo.update(dt, t); M.popi.update(dt, t); } },
+    aoFalar(f){ if (f[4] === 'ri') for (const p of [ed, popoAPe, popiAPe]) p.pulo = 0.35; },
+    iniciar(c){
+      caminhaoE.estado = 'cine';
+      cam.azAlvo = azPerto(Math.PI / 4);
+      moraPulou = false; pararChefs();
+      const M = motoPopo; M.g.visible = true; M.coracao.visible = false; M.malas.visible = true; naEstrada(M.g, -5); M.g.rotation.x = 0; M.popo.g.visible = M.popi.g.visible = true; M.popi.aceno = 0;
+      c.edAlvo = [PARADA + 0.2, Z_CERCA - 1.9];
+      const pts = caminhoCafe(ed.pos.x, ed.pos.y, ...c.edAlvo);
+      ed.trab = null; ed.ferramenta(null);
+      if (pts.length) ed.ir([...pts, c.edAlvo], () => ed.olhar(PARADA, Z_ESTRADA)); else { ed.colocar(...c.edAlvo); ed.olhar(PARADA, Z_ESTRADA); }
+      Som.buzina();
+      return 'pm-chega';
+    },
+    trecho(c, dt){
+      const M = motoPopo;
+      switch (c.passo){
+        case 'pm-chega': {
+          const e = 1 - Math.pow(1 - Math.min(1, c.t / VISITA_POPO.chegada), 3);
+          naEstrada(M.g, lerp(-5, PARADA + VISITA_POPO.paraDepois, e)); M.g.position.y = Math.abs(Math.sin(c.t * 16)) * 0.01; M.popi.aceno = 1; motorPopo(c);
+          if (c.t >= VISITA_POPO.chegada){ M.g.position.y = 0; M.popi.aceno = 0; Som.buzina(); c.passo = 'pm-desce'; c.t = 0; c.ini = false; }
+          break;
+        }
+        // descem de chapéu de cozinheiro e vão até o Ed, no portão
+        case 'pm-desce': {
+          if (!c.ini){
+            c.ini = true; c.chegou = 0;
+            const x = M.g.position.x;
+            M.popo.g.visible = M.popi.g.visible = false;
+            for (const p of [popoAPe, popiAPe]){ p.g.visible = true; p.estado = 'parado'; p.pontos = []; p.sentado = 0; p.vestirTraje('cozinheiro'); }
+            popoAPe.colocar(x - 0.15, Z_ESTRADA - 0.45); popiAPe.colocar(x - 0.15, Z_ESTRADA + 0.55);
+            popoAPe.pulo = popiAPe.pulo = 0.35;
+            const ate = [[PARADA, Z_CERCA + 0.4], [PARADA, Z_CERCA - 0.4]];
+            popoAPe.ir([[x - 0.15, Z_CERCA + 0.85], [PARADA, Z_CERCA + 0.85], ...ate, [PARADA + 0.55, Z_CERCA - 1.05]], () => { c.chegou++; popoAPe.olhar(...c.edAlvo); });
+            popiAPe.ir([[x - 0.95, Z_ESTRADA + 0.55], [x - 0.95, Z_ESTRADA - 0.4], [PARADA, Z_CERCA + 0.85], ...ate, [PARADA - 0.15, Z_CERCA - 1.1]], () => { c.chegou++; popiAPe.olhar(...c.edAlvo); });
+          }
+          if (c.chegou >= 2 && ed.estado === 'parado'){
+            virarNaCena(ed, PARADA + 0.2, Z_CERCA - 1.05); virarNaCena(popoAPe, ...c.edAlvo); virarNaCena(popiAPe, ...c.edAlvo);
+            ed.pulo = 0.45; Som.oinc(); c.passo = 'dialogo'; mostrarFalaCine(0);
+          }
+          break;
+        }
+        // a Popi vai para a padaria e o Popo volta para a moto; a cena acaba com os dois indo
+        case 'pm-fica': {
+          if (!c.ini){
+            c.ini = true;
+            const mx = M.g.position.x, [px, pz] = postoChef(CHEFS.popi);
+            andarAte(popiAPe, px, pz, null);
+            popoAPe.ir([[PARADA, Z_CERCA - 0.4], [PARADA, Z_CERCA + 0.4], [PARADA, Z_CERCA + 0.85], [mx - 0.15, Z_ESTRADA - 0.45]], () => { popoAPe.g.visible = false; M.popo.g.visible = true; });
+            ed.aceno = 2;
+          }
+          if (c.t > 3.2){ c.passo = 'voltando-camera'; c.t = 0; $('cine').classList.remove('on'); cam.azAlvo = c.cam0.az; }
+          break;
+        }
+      }
+    },
+    fimDasFalas(c){ $('cineDialogo').hidden = true; c.passo = 'pm-fica'; c.t = 0; c.ini = false; },
+    pular(){ ed.trab = null; ed.pontos = []; ed.aoChegar = null; ed.estado = 'parado'; moraPulou = true; },
+    fim(){
+      S.viuCinePopoMora = true;
+      if (!S.motoVaga) S.motoVaga = vagaDaMoto();
+      // a moto vai da estrada até a vaga com o Popo pilotando; pulando a cena, ela já aparece estacionada
+      if (!moraPulou && motoPopo.g.visible && motoPopo.popo.g.visible) iniciarMotoParaVaga();
+      else { motoPopo.popo.g.visible = motoPopo.popi.g.visible = false; estacionarMoto(); for (const id in CHEFS) colocarChef(CHEFS[id]); }
+      if (!popiAPe.g.visible) colocarChef(CHEFS.popi);
+      montarMoradores(); salvar();
+      aviso('O Popo e a Popi agora moram na fazenda e cuidam das fábricas dos pedidos!', 'grande', 5);
+    },
     restaurar(){ limparVisitaPopo(); },
   },
   cafezinho: {
@@ -30273,7 +30453,7 @@ const CENAS = {
   },
 };
 // a ordem da história; uma cena que ainda não existe em CENAS fica de fora
-const ORDEM_CENAS = ['inicio', 'milton', 'jaca', 'hud', 'patrinho', 'lucia', 'pelucio', 'minhocas', 'picoca', 'mata', 'festa', 'curupira', 'jato', 'dani', 'maurinho', 'abducao', 'puxao', 'aposentadoria', 'nanar', 'cafezinho', 'foguete', 'resort', 'spaFamilia', 'campeonato', 'arraied', 'kevin', 'popo', 'gincana', 'chuva', 'volta', 'resgateSaida', 'planeta'];
+const ORDEM_CENAS = ['inicio', 'milton', 'jaca', 'hud', 'patrinho', 'lucia', 'pelucio', 'minhocas', 'picoca', 'mata', 'festa', 'curupira', 'jato', 'dani', 'maurinho', 'abducao', 'puxao', 'aposentadoria', 'nanar', 'cafezinho', 'foguete', 'resort', 'spaFamilia', 'campeonato', 'arraied', 'kevin', 'popo', 'gincana', 'chuva', 'volta', 'resgateSaida', 'planeta', 'popoMora'];
 const ordemCenas = () => ORDEM_CENAS.filter(id => CENAS[id]);
 // uma cena começa sozinha quando ainda não foi vista e está pronta (pelo nível, ou pela regra própria dela)
 const cenaPronta = id => { const C = CENAS[id]; return (!S[C.flag] || C.repete) && (C.pronta ? C.pronta() : nivel() >= C.nivel()); };
@@ -30387,6 +30567,8 @@ function atualizarCine(dt){
     case 'kv-indo': case 'kv-espreita': case 'kv-ri': case 'kv-sai': cena.trecho(c, dt); break;
     // a visita do Popo e da Popi
     case 'pp-chega': case 'pp-desce': case 'pp-mesa': case 'pp-volta': case 'pp-parte': cena.trecho(c, dt); break;
+    // o Popo e a Popi vêm morar
+    case 'pm-chega': case 'pm-desce': case 'pm-fica': cena.trecho(c, dt); break;
     // a gincana da roça
     case 'gi-indo': case 'gi-prova': case 'gi-podio': case 'gi-sai': cena.trecho(c, dt); break;
     // a viagem ao planeta Bolinha
@@ -30998,7 +31180,7 @@ function ladrilhoDeBeirada(x, z){
   }
   return beiradas.has(x + ',' + z);
 }
-const livreParaEnfeite = (x, z) => livreSemColetor(x, z) && !pertoDoColetor(x, z) && !ladrilhoDeBeirada(x, z) && !noEspacoEventos(x, z);
+const livreParaEnfeite = (x, z) => livreSemColetor(x, z) && !pertoDoColetor(x, z) && !ladrilhoDeBeirada(x, z) && !noEspacoEventos(x, z) && !(S && S.motoVaga && S.motoVaga[0] === x && S.motoVaga[1] === z);
 let brilhoPoste = null;
 const geoBrilhoPoste = () => { if (!brilhoPoste) brilhoPoste = brilhoDe(vPoste(), 1 / 16, { origin: [8, 0, 8] }, [0xfff1a8]); return brilhoPoste.clone(); };
 // a topiaria e a estátua da família: o vaso (ou a pedra) numa escala e a forma escolhida na escala do desenho dela
@@ -33407,6 +33589,228 @@ function atualizarAjudante(A, dt, t){
 }
 function atualizarHudIrmao(dt, t){ atualizarAjudante(AJUDA.hud, dt, t); }
 function atualizarDani(dt, t){ atualizarAjudante(AJUDA.dani, dt, t); }
+
+// ================= o Popo e a Popi nas fábricas (veja MORA_POPO). Cada um tem as fábricas dele (fabs) e, a Popi, o fubá do
+// moinho (extra). planoChefs junta os pedidos (os mesmos de itensPrometidos), ordena pelo que tem menos faltando (desempate
+// pelo prazo) e vai separando o celeiro nessa ordem: primeiro o que o pedido pede pronto, depois os ingredientes do que falta
+// fazer, descendo a cadeia (o bolo de mel precisa do fubá do moinho; o bombom, das barras). Cada ação é uma receita numa
+// fábrica de um dos dois; quem anda até a porta e põe na fila só faz a receita se ainda couber e os ingredientes estiverem lá
+const FALAS_POPI_FAZ = ['{C} pro pedido, saindo!', 'Agora é a vez de: {c}. Capricho total!', 'Hora de fazer {c}!', 'Receita da Vovó: {c}.', 'Anotado: {c} pro pedido.', '{C}, do jeitinho que o Patrinho ensinou.', 'Pedido pede, a Popi faz: {c}!',
+  'Forno quente, {c} vindo aí!', 'Avental no lugar. {C}!', '{C} com uma pitada de capricho.', 'Isso aqui vai virar {c}.', 'A Vovó ia aprovar!', 'Cheirinho de {c} no ar!', 'Mãos à massa: {c}!', 'Colher de pau na mão. {C}!', 'Mais uma encomenda: {c}.',
+  'Capricho é comigo! {C}.', 'Na fila da fábrica: {c}.', 'Maninho, deixa comigo: {c}.', 'O pedido está quase! Agora, {c}.', 'Ingredientes no ponto. {C}!'];
+const FALAS_POPO_FAZ = ['Lá vai {c}!', 'Trabalho pesado é comigo: {c}.', 'Máquina ligada: {c}!', 'Pode deixar, maninho: {c}.', 'Anota aí: {c}.', '{C} pro pedido, já já!', 'A Vovó ensinou e eu aprendi: {c}.', 'O Patrinho ia gostar disso!',
+  'Força na manivela: {c}!', 'Avental azul, mangas arregaçadas. {C}!', 'Sai {c} quentinho da fábrica!', 'Com o Popo não tem atraso: {c}.', 'Encomenda na fila: {c}.', 'Hora do {c}... quer dizer, de fazer {c}!', 'Mais um pro pedido: {c}.',
+  'Isso aqui vira {c} rapidinho.', 'Ingredientes na mão, {c} na fila!', 'Do celeiro para a fábrica: {c}.', 'Pedido mais perto de ficar pronto primeiro. {C}!', 'Capricho de irmão mais velho: {c}.', 'Bora, que o pedido espera: {c}!'];
+const FALAS_CHEF_FALTA = ['Maninho, falta {c} pro pedido!', 'Estou esperando {c} chegar no celeiro.', 'Sem {c} não dá, maninho.', 'Alguém viu {c} por aí?', 'O pedido trava sem {c}.', 'Quando chegar {c}, eu faço na hora!', 'Celeiro sem {c}. Que tristeza.',
+  'Psiu, maninho: precisa de {c}.', 'Faltou {c}! Me avisa quando tiver.', 'A receita pede {c}.', 'Cadê {c}? Estou de avental, só esperando!', 'Só falta {c} para eu começar.', 'Ed, manda {c} pro celeiro!', 'Com {c} eu resolvo o pedido.',
+  'Estou de olho no celeiro esperando {c}.', 'Nada de {c} ainda...', 'Planta, colhe e manda {c}!', 'Sem {c}, sem receita.', 'Assim que tiver {c}, começo!', 'Já separei tudo, só falta {c}.', 'Ingrediente em falta: {c}.'];
+const FALAS_CHEF_NOITE = ['Boa noite, maninho! Amanhã tem mais.', 'Hora de dormir. As fábricas trabalham sozinhas.', 'Uaaah... cama!', 'Avental no cabide, boa noite!', 'Amanhã cedinho a gente volta.', 'Boa noite, fazenda!', 'Dia produtivo! Agora, travesseiro.',
+  'Vou sonhar com bolo.', 'Até amanhã, maninho!', 'Que sono bom vai ser.', 'Fechando a cozinha por hoje.', 'Boa noite, Luma!', 'Cama quentinha, aí vou eu.', 'Hoje rendeu! Boa noite.', 'Os pedidos esperam até amanhã.', 'Hora de descansar as patinhas.',
+  'Apaga a luz, maninho!', 'Boa noite, estrelas!', 'Amanhã tem pedido novo, aposto.', 'Zzz... quer dizer, boa noite!', 'Dormir também é trabalho.'];
+const FALAS_CHEF_BOMDIA = ['Bom dia, maninho! De volta ao batente!', 'Bom dia, fazenda!', 'Avental no lugar, bora!', 'Cafezinho tomado, vamos aos pedidos!', 'Que dia lindo para cozinhar!', 'Bom dia! Que pedidos temos hoje?', 'Acordei com cheirinho de pão.',
+  'Mãos à obra!', 'Bom dia, Luma!', 'Dormi feito um bebê.', 'Primeiro os pedidos, depois o café. Brincadeira: primeiro o café.', 'Bom dia! As fábricas me esperam.', 'Bora, que o celeiro está cheio!', 'Novo dia, novas receitas!', 'Bom dia, maninho! Dormiu bem?',
+  'Que sol bonito!', 'Hoje vai sair muita coisa boa.', 'Bom dia! Cadê meu avental?', 'Hora de trabalhar!', 'Bom dia, galinhas!', 'Lá vamos nós!'];
+const CHEFS = {
+  popi: { id: 'popi', nome: 'Popi', art: 'a', p: () => popiAPe, fabs: ['padaria', 'cozinha'], extra: { moinho: ['fuba'] }, falas: FALAS_POPI_FAZ },
+  popo: { id: 'popo', nome: 'Popo', art: 'o', p: () => popoAPe, fabs: ['oficina', 'chocolateria', 'chocobarra'], extra: {}, falas: FALAS_POPO_FAZ },
+};
+for (const id in CHEFS) Object.assign(CHEFS[id], { faz: null, pensa: 1, dormindo: false, saindo: false, dormiu: false, falta: null, tFala: 8 });
+const moraPopo = () => !!S && !!S.viuCinePopoMora;
+const chefLigado = id => moraPopo() && !(S.chefsDesligados && S.chefsDesligados[id]);
+const fabDaReceita = r => Object.keys(FABRICAS).find(id => FABRICAS[id].receitas.includes(r));
+// de quem é a receita numa fábrica (null se não é de nenhum dos dois, ou se ele está de folga)
+function chefDa(fab, r){ for (const id in CHEFS){ const A = CHEFS[id]; if ((A.fabs.includes(fab) || (A.extra[fab] || []).includes(r)) && chefLigado(id) && estFab(fab).feita) return id; } return null; }
+const chefDaFab = fab => Object.keys(CHEFS).find(id => CHEFS[id].fabs.includes(fab) && chefLigado(id)) || null;
+// de noite vão dormir uns minutinhos antes da hora de nanar do Ed (e na hora em que ele for, se for antes); acordam de manhã
+const horaDeDormir = () => !!nanar || !!sono || (periodo().id === 'noite' && ((S.relogio || 0) >= NANAR.hora - 0.06 || precisaNanar()));
+// quantas vagas ainda cabem numa fábrica: as da fila, as que o Ed está levando e a que um dos dois está levando
+function vagasLivres(fab){
+  const st = estFab(fab); let n = vagasFab(fab) - st.fila.length - fila.filter(t => t.tipo === 'produzir' && t.alvo.id === fab).length;
+  for (const id in CHEFS){ const f = CHEFS[id].faz; if (f && f.tipo === 'produzir' && f.fab === fab) n--; }
+  return n;
+}
+let planoCache = null;
+function planoChefs(novo){
+  const agora = performance.now();
+  if (!novo && planoCache && agora - planoCache.t < 400) return planoCache;
+  const livre = { ...S.celeiro }, vem = aCaminhoDasFabricas(), acoes = [], falta = {};
+  const soma = (R, n = 1) => { for (const k in R.sai) vem[k] = (vem[k] || 0) + R.sai[k] * n; };
+  // o que o Ed está levando para as fábricas e o que os dois estão levando já conta como a caminho (e os ingredientes, como usados)
+  const tarefas = tarefaAtual && !fila.includes(tarefaAtual) ? [tarefaAtual, ...fila] : fila;
+  for (const t of tarefas) if (t && t.tipo === 'produzir' && RECEITAS[t.param]) soma(RECEITAS[t.param]);
+  for (const id in CHEFS){ const f = CHEFS[id].faz; if (f && f.tipo === 'produzir'){ const R = RECEITAS[f.r]; soma(R); for (const e in R.entra) livre[e] = (livre[e] || 0) - R.entra[e]; } }
+  // os pedidos, do que tem menos faltando para o que tem mais (o mesmo que itensPrometidos)
+  const peds = [];
+  for (const p of S.pedidos || []) if (p && p.itens) peds.push({ itens: p.itens, prazo: p.prazo || Infinity });
+  const E = S.encomendaEt; if (E && E.estado === 'nova' && E.itens) peds.push({ itens: E.itens, prazo: Infinity });
+  const Fe = S.festival && S.festival.pedido; if (Fe && Fe.itens) peds.push({ itens: Fe.itens, prazo: Infinity });
+  for (const P of peds) P.falta = P.itens.reduce((a, [k, q]) => a + Math.max(0, q - (S.celeiro[k] || 0) - (vem[k] || 0)), 0);
+  // os completos também entram (primeiro), para guardar o que já está pronto para eles
+  const ordem = peds.sort((a, b) => a.falta - b.falta || a.prazo - b.prazo);
+  const vemL = { ...vem };
+  const fazer = (p, q, prof) => {
+    const v = Math.min(q, vemL[p] || 0); if (v){ vemL[p] -= v; q -= v; }
+    if (q <= 0 || prof > 4) return;
+    const r = receitaQueFaz(p); if (!r) return;
+    const fab = fabDaReceita(r), chef = chefDa(fab, r); if (!chef) return;
+    const R = RECEITAS[r], vezes = Math.ceil(q / R.sai[p]);
+    // quantas dá para fazer já, com o que está livre no celeiro
+    let ja = vezes; for (const e in R.entra) ja = Math.min(ja, Math.floor(Math.max(0, livre[e] || 0) / R.entra[e]));
+    for (const e in R.entra) livre[e] -= R.entra[e] * ja;
+    for (let i = 0; i < ja; i++) acoes.push({ chef, fab, r });
+    // o resto: os ingredientes que faltam, se um dos dois souber fazer; senão é o que ele espera chegar. Se um ingrediente
+    // não tem como sair (nem do celeiro, nem a caminho, nem de uma fábrica dos dois), não adianta fazer os outros: o bolo de
+    // mel sem mel não manda fazer o fubá dele
+    const resto = vezes - ja;
+    if (resto <= 0) return;
+    const sai = e => { const re = receitaQueFaz(e); return !!(re && chefDa(fabDaReceita(re), re)); };
+    const travado = Object.keys(R.entra).find(e => R.entra[e] * resto > Math.max(0, livre[e] || 0) + (vemL[e] || 0) && !sai(e));
+    if (travado){ if (!falta[chef]) falta[chef] = travado; return; }
+    for (const e in R.entra){
+      const precisa = R.entra[e] * resto, usa = Math.min(Math.max(0, livre[e] || 0), precisa); livre[e] -= usa;
+      if (precisa - usa > 0) fazer(e, precisa - usa, prof + 1);
+    }
+  };
+  for (const P of ordem) for (const [k, q] of P.itens){ const t = Math.min(q, Math.max(0, livre[k] || 0)); livre[k] -= t; if (q - t > 0) fazer(k, q - t, 0); }
+  return planoCache = { t: agora, acoes, falta, ordem };
+}
+// onde cada um fica quando não tem nada para fazer: a Popi na frente da padaria (a porta dá para a câmera); o Popo no gramado
+// embaixo da última fábrica dele que existe, porque as portas da clareira dão para a estrada e ele sumia atrás dos prédios
+function postoChef(A){
+  const fab = A.fabs.find(f => estFab(f).feita) || A.fabs[0];
+  if (A.id === 'popi'){ const [x, z] = alvoMundo({ k: 'fabrica', id: fab }); return [x, z + 0.55]; }
+  const ult = [...A.fabs].reverse().find(f => estFab(f).feita) || fab, P = PREDIO[ult], cx = (P.x0 + P.x1 + 1) / 2;
+  let melhor = null, dm = Infinity;
+  for (let z = P.z1 + 1; z <= P.z1 + 3; z++) for (let x = P.x0 - 1; x <= P.x1 + 1; x++){ if (!andavel(x, z)) continue; const d = Math.hypot(x + 0.5 - cx, z - P.z1 - 1); if (d < dm){ dm = d; melhor = [x + 0.5, z + 0.5]; } }
+  if (melhor) return melhor;
+  const [x, z] = alvoMundo({ k: 'fabrica', id: fab }); return [x, z + 0.55];
+}
+function colocarChef(A){
+  const P = A.p(); P.g.visible = true; P.estado = 'parado'; P.pontos = []; P.aoChegar = null; P.sentado = 0; P.trab = null; P.ferramenta(null);
+  P.vestirTraje('cozinheiro'); P.colocar(...postoChef(A)); A.faz = null; A.dormindo = false; A.saindo = false;
+}
+// numa cena com os dois, eles largam o que estavam fazendo (a receita que estavam levando não sai do celeiro)
+function pararChefs(){ for (const id in CHEFS){ const A = CHEFS[id], P = A.p(); A.faz = null; A.saindo = false; if (P){ P.trab = null; P.pontos = []; P.aoChegar = null; P.estado = 'parado'; P.ferramenta(null); } } }
+// ao abrir o jogo (ou ao terminar a cena): a moto na vaga, os dois pegáveis (o menu deles) e no lugar de cada um
+function montarMoradores(){
+  if (!moraPopo() || !popoAPe) return;
+  moradoresMontados = true;
+  if (!S.motoVaga) S.motoVaga = vagaDaMoto();
+  if (!motoAndando) estacionarMoto();
+  for (const id in CHEFS){
+    const A = CHEFS[id], P = A.p();
+    if (!pickaveis.includes(P.g)) pickaveis.push(P.g);
+    if (motoAndando && id === 'popo') continue;
+    if (horaDeDormir()){ P.g.visible = false; A.dormindo = true; } else if (!P.g.visible) colocarChef(A);
+  }
+}
+function irFazer(A, P, fab, tipo, r){
+  A.faz = { fab, tipo, r };
+  const [x, z] = alvoMundo({ k: 'fabrica', id: fab });
+  andarAte(P, x, z, () => {
+    if (!A.faz) return;
+    P.olhar(...centroPredio(PREDIO[fab]));
+    P.trabalhar(DUR[tipo], FERR[tipo], () => {
+      A.faz = null;
+      const alvo = { k: 'fabrica', id: fab };
+      if (tipo === 'recolher'){ if (estFab(fab).feitos.length) executarFabrica({ tipo, alvo }); return; }
+      const c = checar('produzir', alvo, r); if (!c.ok) return;
+      for (const k in c.custo.itens) S.celeiro[k] -= c.custo.itens[k];
+      executarFabrica({ tipo: 'produzir', alvo, param: r }); contar('chefs', A.id, 1);
+      if (Math.random() < MORA_POPO.chance && pertoDaCamera(P.pos.x, P.pos.y, 10)){ const f = variarF(A.falas, { c: RECEITAS[r].nome.toLowerCase() }); falar(P, f, tempoDeLeitura(f)); }
+    });
+  });
+}
+// recolhe o que ficou pronto nas fábricas dele (sem esteira e sem o Ed já indo); no moinho, a Popi só quando tem fubá
+const paraRecolher = A => [...A.fabs, ...Object.keys(A.extra)].find(fab => {
+  const st = estFab(fab);
+  if (!st.feita || st.esteira || !st.feitos.length) return false;
+  if (!A.fabs.includes(fab) && !st.feitos.some(r => A.extra[fab].includes(r))) return false;
+  return !fila.some(t => t.tipo === 'recolher' && t.alvo.id === fab) && !(tarefaAtual && tarefaAtual.tipo === 'recolher' && tarefaAtual.alvo.id === fab);
+});
+function atualizarChef(A, dt){
+  const P = A.p();
+  if (cine || (A.id === 'popo' && motoAndando)) return;
+  const dormir = horaDeDormir();
+  if (!P.g.visible){
+    if (dormir) return;
+    // de manhã (ou depois de uma cena que escondeu os dois), sai pela porta da casa
+    P.g.visible = true; P.estado = 'parado'; P.pontos = []; P.aoChegar = null; P.sentado = 0; P.trab = null; P.ferramenta(null);
+    P.vestirTraje('cozinheiro'); P.colocar(...HUD_PORTA); P.pulo = 0.4;
+    A.faz = null; A.saindo = false; A.dormindo = false; A.pensa = 0.8;
+    if (A.dormiu){ A.dormiu = false; if (pertoDaCamera(P.pos.x, P.pos.y, 10)) falar(P, variar(FALAS_CHEF_BOMDIA), 2.6); }
+    return;
+  }
+  if (A.saindo || P.estado !== 'parado') return;
+  if (dormir){
+    A.saindo = true; A.faz = null;
+    if (pertoDaCamera(P.pos.x, P.pos.y, 10)) falar(P, variar(FALAS_CHEF_NOITE), 2.6);
+    andarAte(P, ...HUD_PORTA, () => { P.g.visible = false; A.saindo = false; A.dormindo = true; A.dormiu = true; });
+    return;
+  }
+  if ((A.pensa -= dt) > 0) return;
+  A.pensa = MORA_POPO.pensa;
+  A.falta = null;
+  if (chefLigado(A.id)){
+    const rec = paraRecolher(A);
+    if (rec){ irFazer(A, P, rec, 'recolher'); return; }
+    const plano = planoChefs(true);
+    A.falta = plano.falta[A.id] || null;
+    for (const a of plano.acoes){
+      if (a.chef !== A.id || vagasLivres(a.fab) <= 0 || !checar('produzir', { k: 'fabrica', id: a.fab }, a.r).ok) continue;
+      irFazer(A, P, a.fab, 'produzir', a.r); return;
+    }
+  }
+  // sem nada para fazer: fica no posto, de frente para a câmera, e de vez em quando diz o que falta para o pedido
+  const [px, pz] = postoChef(A);
+  if (Math.hypot(P.pos.x - px, P.pos.y - pz) > 0.6){ andarAte(P, px, pz, () => P.olhar(cam.alvo.x + 3, cam.alvo.z + 3)); return; }
+  if (A.falta && PRODUTOS[A.falta] && (A.tFala -= MORA_POPO.pensa) <= 0){
+    A.tFala = rnd(30, 50);
+    if (pertoDaCamera(P.pos.x, P.pos.y, 9)){ const f = variarF(FALAS_CHEF_FALTA, { c: PRODUTOS[A.falta].nome.toLowerCase() }); falar(P, f, tempoDeLeitura(f)); }
+  }
+}
+function atualizarChefs(dt){
+  // no começo do jogo espera montarMoradores pôr cada um no lugar (senão saíam todos pela porta da casa)
+  if (!moraPopo() || !popoAPe || !moradoresMontados) return;
+  if (motoAndando && !cine) atualizarMotoChef(dt);
+  else if (!cine && !motoAndando && S.motoVaga) estacionarMoto();
+  for (const id in CHEFS) atualizarChef(CHEFS[id], dt);
+}
+// ao abrir o jogo depois de um tempo fora: o que eles teriam feito, numa rodada só (recolhe e põe nas fábricas o que der)
+function rodadaChefsAoAbrir(fora){
+  if (!moraPopo() || !(fora > 2 * 60000)) return;
+  let n = 0;
+  for (const id in CHEFS){
+    if (!chefLigado(id)) continue;
+    let fab; while ((fab = paraRecolher(CHEFS[id]))){ executarFabrica({ tipo: 'recolher', alvo: { k: 'fabrica', id: fab } }); n++; }
+  }
+  for (let volta = 0; volta < 40; volta++){
+    const a = planoChefs(true).acoes.find(a => vagasLivres(a.fab) > 0 && checar('produzir', { k: 'fabrica', id: a.fab }, a.r).ok);
+    if (!a) break;
+    const alvo = { k: 'fabrica', id: a.fab }, c = checar('produzir', alvo, a.r);
+    for (const k in c.custo.itens) S.celeiro[k] -= c.custo.itens[k];
+    executarFabrica({ tipo: 'produzir', alvo, param: a.r }); n++;
+  }
+  if (n) setTimeout(() => aviso(`Enquanto você estava fora, o Popo e a Popi cuidaram de ${n} ${n > 1 ? 'receitas' : 'receita'} nas fábricas dos pedidos.`, '', 5), 2500);
+}
+function itensChef(id){
+  const A = CHEFS[id], P = A.p(), r = { titulo: A.nome, icone: id, itens: [] }, nomeFabs = l => l.filter(f => estFab(f).feita).map(f => FABRICAS[f].nome.toLowerCase());
+  const cuida = `Cuida ${A.id === 'popi' ? 'da padaria e da cozinha de doces (e do fubá do moinho, quando precisa)' : 'da oficina de borracha, da fábrica de barras e da chocolateria'}: faz o que os pedidos pedem, começando pelo pedido com menos coisa faltando, e recolhe o que fica pronto.`;
+  if (!chefLigado(id)) r.estado = `De folga. ${cuida}`;
+  else if (A.dormindo || !P.g.visible) r.estado = `Dormindo na casa. Volta de manhã. ${cuida}`;
+  else if (A.faz) r.estado = A.faz.tipo === 'recolher' ? `Recolhendo o que ficou pronto ${artigoPredio(A.faz.fab) === 'a' ? 'na' : 'no'} ${nomePredio(A.faz.fab)}.` : `Levando ${RECEITAS[A.faz.r].nome.toLowerCase()} para ${artigoPredio(A.faz.fab)} ${nomePredio(A.faz.fab)}.`;
+  else if (A.falta && PRODUTOS[A.falta]) r.estado = `Esperando ${PRODUTOS[A.falta].nome.toLowerCase()} chegar no celeiro para o pedido.`;
+  else r.estado = 'Tudo em dia: nenhum pedido precisa das fábricas dele agora.'.replace('dele', A.id === 'popi' ? 'dela' : 'dele');
+  if (chefLigado(id)){
+    const prox = planoChefs().acoes.filter(a => a.chef === id).slice(0, 3).map(a => RECEITAS[a.r].nome.toLowerCase());
+    if (prox.length) r.estado += ` Na fila ${A.id === 'popi' ? 'dela' : 'dele'}: ${prox.join(', ')}.`;
+  }
+  r.classe = chefLigado(id) ? 'bom' : '';
+  r.itens.push(chefLigado(id)
+    ? { rotulo: `Deixar ${A.art} ${A.nome} de folga`, sub: 'para de cuidar das fábricas até você chamar de novo', icone: id, leve: true, fn: () => { (S.chefsDesligados = S.chefsDesligados || {})[id] = true; salvar(); hud(); } }
+    : { rotulo: `Chamar ${A.art} ${A.nome} de volta`, sub: `volta a cuidar ${nomeFabs(A.fabs).length ? 'das fábricas dos pedidos' : 'das fábricas'}`, icone: id, fn: () => { if (S.chefsDesligados) delete S.chefsDesligados[id]; A.pensa = 0.3; salvar(); hud(); } });
+  return r;
+}
 // ================= Dani (Daniel Lucio): o caçula da família, e o maior de todos. Chega na cena do nível 30, depois que o
 // terreno novo é aberto, e ajuda igual ao Hud, contratado por 15 minutos de cada vez (S.daniAte). Mora na casa com o Ed
 const DANI = { nivel: 30, preco: 1500, minutos: 15, vel: 3 };
@@ -34995,6 +35399,7 @@ function itensDoAlvo(alvo){
 }
 function itensDoAlvoBase(alvo){
   // devolve { titulo, icone, estado, classe, prog, itens:[{rotulo, sub, icone, preco, fn, off, modo}] }
+  if ((alvo.k === 'popo' || alvo.k === 'popi') && moraPopo()) return itensChef(alvo.k);
   const r = { itens: [] };
   if (alvo.k === 'galo'){
     tocarGalo(alvo.id);
@@ -35757,6 +36162,7 @@ function objetivosPorNivel(){
   }
   if (S.viuCineHud) add(HUD.nivel, 'hud', 'O Hud vem dar uma mãozinha', HUD.preco);
   if (S.viuCineDani) add(DANI.nivel, 'dani', 'O Dani também ajuda, com passo de gigante', DANI.preco);
+  if (S.viuCinePopoMora) add(MORA_POPO.nivel, 'popi', 'O Popo e a Popi cuidam das fábricas dos pedidos');
   if (S.viuCinePatrinho) add(CENAS.patrinho.nivel(), 'trufa', 'Caçar trufas pelo cheirinho');
   if (S.viuCineLucia) add(CENAS.lucia.nivel(), 'envelope', 'Aluguel do Nano Hostel na porta');
   for (const n of new Set(ORDEM_CULTURAS.filter(k => !CULTURAS[k].espacial).map(k => CULTURAS[k].nivel))) add(n, 'semente', 'Novas frutinhas e legumes');
@@ -36775,6 +37181,7 @@ function quadro(agoraP){
   if (irmaoHud.g.visible || hudAtivo()){ porOculto($('hudPill'), !hudAtivo()); if (hudAtivo()){ porTexto($('hudTexto'), 'Hud ajudando'); porTexto($('hudTempo'), tempo((S.hudAte - Date.now()) / 1000)); } }
   else if (!$('hudPill').hidden) $('hudPill').hidden = true;
   atualizarDani(dt, t);
+  atualizarChefs(dt);
   if (irmaoDani.g.visible || daniAtivo()){ porOculto($('daniPill'), !daniAtivo()); if (daniAtivo()){ porTexto($('daniTexto'), 'Dani ajudando'); porTexto($('daniTempo'), tempo((S.daniAte - Date.now()) / 1000)); } }
   else if (!$('daniPill').hidden) $('daniPill').hidden = true;
   atualizarNados(dt, t); atualizarBalancoEd(dt); atualizarBrinqEd(dt); atualizarPasseio(dt); atualizarCirculo(dt, t); atualizarLunar(dt);
@@ -36940,6 +37347,7 @@ async function iniciar(){
   montarEspacoEventos(); arrumarEspacoEventos(); agendarFeiraAgro(); agendarFestival();
   montarFloresNano();
   montarEnvelope(); montarCartao(); montarBilhete();
+  { const fora = Date.now() - (S.salvoEm || Date.now()); setTimeout(() => { montarMoradores(); rodadaChefsAoAbrir(fora); }, 1200); }
   if (!Array.isArray(S.trufas)) S.trufas = [];
   S.trufas.forEach(montarTrufa);
   montarLotes(); montarDestinos();
@@ -37024,7 +37432,7 @@ async function iniciar(){
   requestAnimationFrame(quadro);
   // num jogo novo a cena inicial começa sozinha e a ajuda de começo abre no fim dela
   if (!novo && fora > 60) setTimeout(() => aviso('A fazenda continuou crescendo enquanto você estava fora!'), 400);
-  window.__fazenda = { mapaDebug: { tipo, andavel, W, H, ZONAS }, feira: ganchoFeira(), resgate: ganchoResgate(), planeta: { PLANETA, viagem: () => viagem, obj: () => S.planeta, vis: () => PLANETA_VIS, foguete: () => FOG_VIS, feira: () => abrirFeiraPlaneta(cine), trocar: trocarNoPlaneta, motivo: motivoViagem }, bloco: { BLOCO, estado: () => bloco, sair: sairBloco, entrar: entrarNoBloco, acabar: acabarBloco, motivo: motivoBloco }, engenho: { CANAVIAL, vis: () => CANAVIAL_VIS, colher: colherCanavial, estagio: estagioCanavial }, pier: { PIER, PEIXES, obj: () => S.peixes, vis: () => PIER_VIS, racao: jogarRacaoPeixes, lixo: tirarLixoLago, caderno: abrirCadernoPeixes }, aniversario: { ANIV, obj: () => S.aniversario, vis: () => anivVis, montar: montarAniversario, desmontar: desmontarAniversario, parabens: comecarParabens, conferir: conferirAniversario, agendar: agendarAniversario }, trem: { TREM, TRILHO, vis: () => TREM_VIS, passear: passearDeTrem, grupo: novoGrupoTrem, partir: partirTrem, parada: PARADA_TREM }, pipas: { PIPAS, obj: () => festaPipas, jogo: () => jogoPipa, montar: montarPipas, desmontar: desmontarPipas, jogar: comecarJogoPipa, toque: toquePipa, motivo: motivoPipas }, estufa: { ESTUFA, obj: () => estufa(), plantar: plantarEstufa, colher: colherEstufa, vis: () => ESTUFA_VIS, posVaso: posVasoEstufa }, luciaArte: { artes: ARTES_LUCIA, estado: () => arteLucia, ed: () => ed, forcar: (id, extra) => { if (arteLucia) encerrarArteLucia(); const l = ARTES_LUCIA[id].pode(); return l ? !!iniciarArteLucia(id, Object.assign(l, extra)) : false; } }, nanoArt: { rig: nanoRig, pose: poseNano, cena: () => scene, artes: ARTES_NANO, forcar: (id, extra) => { if (arteNano) encerrarArteNano(); const l = ARTES_NANO[id].pode(); return l ? !!iniciarArteNano(id, Object.assign(l, extra)) : false; }, estado: () => arteNano && { id: arteNano.id, fase: arteNano.fase, t: arteNano.t, x: arteNano.x, z: arteNano.z, nanos: arteNano.nanos.map(n => n.g.getWorldPosition(new THREE.Vector3()).toArray()) }, encerrar: () => encerrarArteNano(), prox: () => arteNanoProx, chapeu: () => chapeuFora, visita: { chamar: () => chamarBeto(), despedir: () => despedirBeto(), estado: () => caminhaoE.estado, caminhao: () => caminhao } }, flores: { rendColmeia, floresDaColmeia, floresComAbelha, itensColmeia, ABELHAS, COLMEIA_SLOTS, FLOR_COLMEIA, itensEnfeite }, reservaPedidos, separadoPedidos, aCaminhoDasFabricas, receitaQueFaz, estFab, RECEITAS, lucia: { visita: visitaDaLucia, obj: () => lucia, pegar: pegarAluguel, achado: sortearAchado, ACHADOS_LUCIA }, musica: { TEMAS, VINHETAS, Musica }, itensDoAlvo: itensDoAlvoBase, canto: { arrendar: arrendarCanto, itens: itensCanto, tirar: executarTirarCerca }, cercados: { comprar: comprarCercado, itens: itensCercadoLote, em: cercadoEm, pasto: PASTO_CERCADO, tipo: (x, z) => tipo(x, z), andavel: (x, z) => andavel(x, z), rota: (a, b, c, d) => rota(a, b, c, d), animais: () => ANI.map(a => ({ tipo: a.d.tipo, c: a.d.c || 0, x: a.pos.x, z: a.pos.y })), comprarAnimal: (tp, c) => comprarAnimal(tp, c), max: tp => maxAnimais(tp), cap: (tp, c) => capCercado(tp, c), comprarPomar: b => comprarPomarLote(b), pomarLote: b => itensPomarLote(b), placas: () => Object.keys(PLACA_CERCADO), beirada: (x, z) => ladrilhoDeBeirada(x, z), livre: (x, z) => livreParaEnfeite(x, z), galos: () => GALOS },
+  window.__fazenda = { mapaDebug: { tipo, andavel, W, H, ZONAS }, chefs: { CHEFS, estFab, plano: n => planoChefs(n), montar: montarMoradores, rodada: f => rodadaChefsAoAbrir(f), vagas: vagasLivres, moto: () => motoAndando, dormir: horaDeDormir, cine: id => iniciarCine(id), itens: itensChef }, feira: ganchoFeira(), resgate: ganchoResgate(), planeta: { PLANETA, viagem: () => viagem, obj: () => S.planeta, vis: () => PLANETA_VIS, foguete: () => FOG_VIS, feira: () => abrirFeiraPlaneta(cine), trocar: trocarNoPlaneta, motivo: motivoViagem }, bloco: { BLOCO, estado: () => bloco, sair: sairBloco, entrar: entrarNoBloco, acabar: acabarBloco, motivo: motivoBloco }, engenho: { CANAVIAL, vis: () => CANAVIAL_VIS, colher: colherCanavial, estagio: estagioCanavial }, pier: { PIER, PEIXES, obj: () => S.peixes, vis: () => PIER_VIS, racao: jogarRacaoPeixes, lixo: tirarLixoLago, caderno: abrirCadernoPeixes }, aniversario: { ANIV, obj: () => S.aniversario, vis: () => anivVis, montar: montarAniversario, desmontar: desmontarAniversario, parabens: comecarParabens, conferir: conferirAniversario, agendar: agendarAniversario }, trem: { TREM, TRILHO, vis: () => TREM_VIS, passear: passearDeTrem, grupo: novoGrupoTrem, partir: partirTrem, parada: PARADA_TREM }, pipas: { PIPAS, obj: () => festaPipas, jogo: () => jogoPipa, montar: montarPipas, desmontar: desmontarPipas, jogar: comecarJogoPipa, toque: toquePipa, motivo: motivoPipas }, estufa: { ESTUFA, obj: () => estufa(), plantar: plantarEstufa, colher: colherEstufa, vis: () => ESTUFA_VIS, posVaso: posVasoEstufa }, luciaArte: { artes: ARTES_LUCIA, estado: () => arteLucia, ed: () => ed, forcar: (id, extra) => { if (arteLucia) encerrarArteLucia(); const l = ARTES_LUCIA[id].pode(); return l ? !!iniciarArteLucia(id, Object.assign(l, extra)) : false; } }, nanoArt: { rig: nanoRig, pose: poseNano, cena: () => scene, artes: ARTES_NANO, forcar: (id, extra) => { if (arteNano) encerrarArteNano(); const l = ARTES_NANO[id].pode(); return l ? !!iniciarArteNano(id, Object.assign(l, extra)) : false; }, estado: () => arteNano && { id: arteNano.id, fase: arteNano.fase, t: arteNano.t, x: arteNano.x, z: arteNano.z, nanos: arteNano.nanos.map(n => n.g.getWorldPosition(new THREE.Vector3()).toArray()) }, encerrar: () => encerrarArteNano(), prox: () => arteNanoProx, chapeu: () => chapeuFora, visita: { chamar: () => chamarBeto(), despedir: () => despedirBeto(), estado: () => caminhaoE.estado, caminhao: () => caminhao } }, flores: { rendColmeia, floresDaColmeia, floresComAbelha, itensColmeia, ABELHAS, COLMEIA_SLOTS, FLOR_COLMEIA, itensEnfeite }, reservaPedidos, separadoPedidos, aCaminhoDasFabricas, receitaQueFaz, estFab, RECEITAS, lucia: { visita: visitaDaLucia, obj: () => lucia, pegar: pegarAluguel, achado: sortearAchado, ACHADOS_LUCIA }, musica: { TEMAS, VINHETAS, Musica }, itensDoAlvo: itensDoAlvoBase, canto: { arrendar: arrendarCanto, itens: itensCanto, tirar: executarTirarCerca }, cercados: { comprar: comprarCercado, itens: itensCercadoLote, em: cercadoEm, pasto: PASTO_CERCADO, tipo: (x, z) => tipo(x, z), andavel: (x, z) => andavel(x, z), rota: (a, b, c, d) => rota(a, b, c, d), animais: () => ANI.map(a => ({ tipo: a.d.tipo, c: a.d.c || 0, x: a.pos.x, z: a.pos.y })), comprarAnimal: (tp, c) => comprarAnimal(tp, c), max: tp => maxAnimais(tp), cap: (tp, c) => capCercado(tp, c), comprarPomar: b => comprarPomarLote(b), pomarLote: b => itensPomarLote(b), placas: () => Object.keys(PLACA_CERCADO), beirada: (x, z) => ladrilhoDeBeirada(x, z), livre: (x, z) => livreParaEnfeite(x, z), galos: () => GALOS },
     galo: { obj: id => GALOS[id], passo: (G, t) => atualizarGalo(G, 0, t || 0), cantar: (id, f) => galoCantar(GALOS[id], f), alarme: m => galoAlarme(m), fugir: id => fugirGalo(id ? GALOS[id] : null), tocar: id => tocarGalo(id), forcarCiume: () => { forcarCiume = true; }, forcarPintinho: () => { forcarPintinho = true; }, proxFujao: v => { proxFujao = v; }, lugar: id => lugarDoEdNoGalo(GALOS[id]), simular: () => simularAnimais(), bicho: id => ANI.find(a => a.d.id === id), PINTINHO, GALO_JOGO, ed: () => ed, luma: () => luma }, objetivos: objetivosPorNivel, matagal: MATAGAL, transito: { soltar: soltarVeiculo, obj: () => carroRua, lista: () => TRAFEGO, espera: () => transitoEspera, saudacao: saudacaoDoEd }, redemoinho: { iniciar: iniciarRedemoinho, obj: () => rd, saci: () => saci, mesh: () => rdMesh, espera: () => rdEspera }, abrirCreditos, nano: () => nanoHostel, mataCine: () => mataCine, bichosNovos: { BICHOS_NOVOS, soltar: soltarBichoNovo, obj: () => bichoNovo, sumir: sumirBichoNovo, prox: () => proxBichoNovo, beiras: beirasLago, arvores: arvoresPomarNaTela, colmeias: colmeiasNaTela, sorteia: sorteiaNovo,
       lugares: () => { const zs = Object.keys(LAGO).map(Number), zl = zs[zs.length >> 1]; return { orla: [Math.min(COL_CURVA - 8, 20), Z_MATA - 1.5], lago: [(LAGO[zl][0] + LAGO[zl][1]) / 2, zl], pomar: POMAR_SLOTS[0], galinheiro: POUSO_GALO.galinheiro.fora, cachoeira: VISITA_CACHOEIRA.centro, colmeia: COLMEIA_SLOTS[(S.colmeias || []).findIndex(Boolean)] || COLMEIA_SLOTS[0] }; } },
     bichosMata: { soltar: soltarBichoMata, obj: () => bichoMata, prox: () => proxBichoMata, copas: copasDaBeira, BICHOS_MATA, sorteia: sorteiaBicho, cavando: tatuCavando, capivaras: { soltar: soltarCapivaras, obj: () => capivaras, descansando: capivarasDescansando, beiras: beirasCapivara, CAPIVARAS }, flamingos: { soltar: soltarFlamingos, obj: () => flamingos, pousos: pousoFlamingos, sumir: sumirFlamingos, FLAMINGOS, avancar: seg => { const t0 = performance.now() / 1000; for (let i = 0; i < Math.round(seg / 0.05); i++) atualizarFlamingos(0.05, t0 + i * 0.05); } }, beijaFlor: { soltar: soltarBeijaFlor, obj: () => beijaFlor, BEIJA_FLOR }, cachoeira: { soltar: soltarVisitaCachoeira, obj: () => visitaCachoeira, beiras: beirasCachoeira, CACHOEIRA, nados, NADO, nadar: A => { const X = A === 'dani' ? AJUDA.dani : AJUDA.hud, c = NADO.chance; X.esperaNado = 0; NADO.chance = 1; const r = nadarAjudante(X, X.p(), 0.016); NADO.chance = c; return r; }, aberta: cachoeiraAberta } }, disco: { circulo: { forcar: () => { discoJogo.forcarCirculo = true; discoJogo.prox = 0; }, fazer: fazerCirculo, lote: loteParaCirculo, grupo: () => grupoCirculo, soltar: soltarGrupoCirculo, CIRCULO }, sinal: { comecar: comecarSinal, obj: () => sinal, tocar: tocarSinal, pode: podeSinal, itens: itensDisco, SINAL }, persegue: () => { discoJogo.forcarPersegue = true; discoJogo.prox = 0; }, faxina: () => { discoJogo.forcarFaxina = true; discoJogo.prox = 0; }, mato: () => matoParaFaxina(), passar: () => { discoJogo.prox = 0; }, abduzir: () => { discoJogo.forcarAbducao = true; discoJogo.prox = 0; }, puxar: () => { discoJogo.forcarPuxar = true; discoJogo.prox = 0; }, puxao: () => puxao, obj: () => discoJogo, abducao: () => abducao, presente: { soltar: presenteEt, obj: () => caixaEt, abrir: abrirCaixaEt }, visita: { forcar: () => { discoJogo.forcarVisita = true; discoJogo.prox = 0; }, obj: () => etVisita, itens: itensEt, trocar: trocarEt, pedido: pedidoEt, temDisco: temDiscoJardim, VISITA_ET } }, mataProdutos: { preco, aceitaDe, presenteMilton, gerarPedido, travaReceita, itensFabrica, abrirBeto, simularFabricas }, guardiao: { criar: criarOcorrencia, enfileirar, fila: () => fila, checar, obj: () => ocorrencia, saude: saudeMata, estado: estadoMata, prox: v => { proxOcorrencia = v; } }, trilha: { chamar: chamarVisitantes, grupo: () => grupoTrilha, construir: construirMirante, mini: () => miniMirante, nanos: () => nanoHostel }, Musica, relogio: { get: () => S.relogio, set: x => { S.relogio = x; }, periodo, LUZ }, minutosDeRacao, PACOTES_RACAO, hud, TEMAS, VINHETAS, econ: { mesada: () => ({ hud: precoHud(), dani: precoDani() }), gerarPedido, PRODUTOS, vender, ofertaDoDia, valorVenda, cheiosDe, demandaVisita, FREGUESIA,
