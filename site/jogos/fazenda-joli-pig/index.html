@@ -31180,7 +31180,7 @@ function ladrilhoDeBeirada(x, z){
   }
   return beiradas.has(x + ',' + z);
 }
-const livreParaEnfeite = (x, z) => livreSemColetor(x, z) && !pertoDoColetor(x, z) && !ladrilhoDeBeirada(x, z) && !noEspacoEventos(x, z) && !(S && S.motoVaga && S.motoVaga[0] === x && S.motoVaga[1] === z);
+const livreParaEnfeite = (x, z) => livreSemColetor(x, z) && !pertoDoColetor(x, z) && !ladrilhoDeBeirada(x, z) && !noEspacoEventos(x, z) && !(S && S.motoVaga && S.motoVaga[0] === x && S.motoVaga[1] === z) && !(S && S.balcoes && Object.values(S.balcoes).some(b => b && b[0] === x && b[1] === z));
 let brilhoPoste = null;
 const geoBrilhoPoste = () => { if (!brilhoPoste) brilhoPoste = brilhoDe(vPoste(), 1 / 16, { origin: [8, 0, 8] }, [0xfff1a8]); return brilhoPoste.clone(); };
 // a topiaria e a estátua da família: o vaso (ou a pedra) numa escala e a forma escolhida na escala do desenho dela
@@ -33614,7 +33614,7 @@ const CHEFS = {
   popi: { id: 'popi', nome: 'Popi', art: 'a', p: () => popiAPe, fabs: ['padaria', 'cozinha'], extra: { moinho: ['fuba'] }, falas: FALAS_POPI_FAZ },
   popo: { id: 'popo', nome: 'Popo', art: 'o', p: () => popoAPe, fabs: ['oficina', 'chocolateria', 'chocobarra'], extra: {}, falas: FALAS_POPO_FAZ },
 };
-for (const id in CHEFS) Object.assign(CHEFS[id], { faz: null, pensa: 1, dormindo: false, saindo: false, dormiu: false, falta: null, tFala: 8 });
+for (const id in CHEFS) Object.assign(CHEFS[id], { faz: null, pensa: 1, dormindo: false, saindo: false, dormiu: false, falta: null, tFala: 8, sentado: false });
 const moraPopo = () => !!S && !!S.viuCinePopoMora;
 const chefLigado = id => moraPopo() && !(S.chefsDesligados && S.chefsDesligados[id]);
 const fabDaReceita = r => Object.keys(FABRICAS).find(id => FABRICAS[id].receitas.includes(r));
@@ -33677,6 +33677,11 @@ function planoChefs(novo){
 // onde cada um fica quando não tem nada para fazer: a Popi na frente da padaria (a porta dá para a câmera); o Popo no gramado
 // embaixo da última fábrica dele que existe, porque as portas da clareira dão para a estrada e ele sumia atrás dos prédios
 function postoChef(A){
+  const b = S.balcoes && S.balcoes[A.id];
+  if (b) return [b[0] + 0.5, b[1] + 0.5 + BALCAO.banco];
+  return postoPerto(A);
+}
+function postoPerto(A){
   const fab = A.fabs.find(f => estFab(f).feita) || A.fabs[0];
   if (A.id === 'popi'){ const [x, z] = alvoMundo({ k: 'fabrica', id: fab }); return [x, z + 0.55]; }
   const ult = [...A.fabs].reverse().find(f => estFab(f).feita) || fab, P = PREDIO[ult], cx = (P.x0 + P.x1 + 1) / 2;
@@ -33685,18 +33690,89 @@ function postoChef(A){
   if (melhor) return melhor;
   const [x, z] = alvoMundo({ k: 'fabrica', id: fab }); return [x, z + 0.55];
 }
+// ----- o balcãozinho de cada um (o Lucas pediu: eles ficavam esperando do lado de fora, tomando chuva). Um quiosque de um
+// ladrilho com toldo listrado na cor de cada um, piso de tábua, tapete, balcão com bule, xícara, sininho e vaso de flor, e um
+// banquinho de almofada atrás do balcão, onde eles ficam sentados quando não tem nada para fazer, de frente para a câmera.
+// O lugar (S.balcoes) é o gramado livre mais perto do posto de antes (postoPerto); enfeite não vai nele
+// s: o tamanho do voxel; o teto fica a 1,2 de altura porque o Popo e a Popi sentados, com o chapéu, chegam a 1,1
+const BALCAO = { s: 1 / 28, assento: 8 / 28, banco: -1.5 / 28, raio: 5, placa: [1.43, 0.36] };
+let balcoesVis = {};
+function vBalcaoChef(cor, clara){
+  const v = new Vox(), madeira = 0xc9a06a, escura = 0xa8743e, branco = 0xf6f4ef;
+  v.box(-13, 0, -11, 12, 0, 10, (x) => (((x + 13) >> 2) % 2 ? madeira : 0xbf9560));
+  v.box(-7, 1, -7, 6, 1, 2, clara); v.box(-7, 1, -7, 6, 1, -7, cor); v.box(-7, 1, 2, 6, 1, 2, cor);
+  for (const [x, z] of [[-13, -11], [11, -11], [-13, 9], [11, 9]]) v.box(x, 1, z, x + 1, 33, z + 1, branco);
+  // o toldo listrado, um pouco mais largo que o piso, com a franja ondulada na frente e nos lados
+  v.box(-15, 34, -13, 14, 35, 12, (x) => (((x + 15) >> 2) % 2 ? branco : cor));
+  v.box(-13, 36, -9, 12, 36, 8, (x) => (((x + 15) >> 2) % 2 ? branco : cor));
+  for (let x = -15; x <= 14; x++){ const c = ((x + 15) >> 2) % 2 ? branco : cor; v.box(x, 32 + ((x + 15) % 4 < 2 ? 0 : 1), 12, x, 33, 12, c); }
+  for (let z = -13; z <= 12; z++){ const c = ((z + 13) >> 2) % 2 ? branco : cor; v.box(-15, 32 + ((z + 13) % 4 < 2 ? 0 : 1), z, -15, 33, z, c); v.box(14, 32 + ((z + 13) % 4 < 2 ? 0 : 1), z, 14, 33, z, c); }
+  // o lampiãozinho pendurado na frente, em cima do balcão
+  v.box(0, 30, 6, 0, 33, 6, 0x3b2a20); v.box(-1, 27, 5, 1, 29, 7, 0xffd34d); v.box(-1, 26, 5, 1, 26, 7, 0x3b2a20);
+  // o balcão, de frente para a câmera, com a frente listrada
+  v.box(-11, 1, 5, 10, 9, 8, escura); v.box(-11, 3, 8, 10, 7, 8, (x) => (((x + 11) >> 1) % 2 ? clara : cor));
+  v.box(-12, 10, 4, 11, 10, 9, 0xe8d6a8);
+  v.box(-9, 11, 6, -7, 13, 7, branco); v.set(-6, 12, 6, branco); v.set(-8, 14, 6, cor);
+  v.box(-4, 11, 6, -3, 12, 6, cor); v.set(-2, 11, 6, branco);
+  v.set(2, 11, 7, 0xf2c335); v.set(2, 12, 7, 0xc8961e);
+  v.box(6, 11, 6, 7, 13, 7, 0x6fa8dc); v.set(6, 14, 6, 0x5aa845); v.set(6, 15, 6, 0xffe066); v.set(7, 15, 7, 0xe0408a);
+  // o banquinho de almofada atrás do balcão
+  for (const [x, z] of [[-3, -4], [2, -4], [-3, 1], [2, 1]]) v.box(x, 1, z, x, 5, z, 0x8a5a36);
+  v.box(-3, 6, -4, 2, 6, 1, 0x8a5a36); v.box(-3, 7, -4, 2, 7, 1, clara); v.box(-2, 8, -3, 1, 8, 0, cor);
+  return v;
+}
+// acha o lugar de cada balcão uma vez (e de novo se o lugar deixar de servir) e desenha os dois
+function lugarDoBalcao(A, outros){
+  const [px, pz] = postoPerto(A); let melhor = null, dm = Infinity;
+  for (let z = Math.floor(pz) - BALCAO.raio; z <= Math.floor(pz) + BALCAO.raio; z++) for (let x = Math.floor(px) - BALCAO.raio; x <= Math.floor(px) + BALCAO.raio; x++){
+    if (tipo(x, z) !== 'grama' || !andavel(x, z) || !livreParaEnfeite(x, z) || outros.some(o => o && o[0] === x && o[1] === z)) continue;
+    const d = Math.hypot(x + 0.5 - px, z + 0.5 - pz); if (d < dm){ dm = d; melhor = [x, z]; }
+  }
+  return melhor;
+}
+function montarBalcoes(){
+  if (!S.balcoes) S.balcoes = {};
+  for (const id in CHEFS){
+    const outros = Object.keys(S.balcoes).filter(k => k !== id).map(k => S.balcoes[k]);
+    const b = S.balcoes[id];
+    // o lugar continua valendo se ainda é gramado e andável (livreParaEnfeite já pula o próprio balcão)
+    if (!b || tipo(b[0], b[1]) !== 'grama' || !andavel(b[0], b[1])) S.balcoes[id] = lugarDoBalcao(CHEFS[id], outros);
+    if (balcoesVis[id]){ scene.remove(balcoesVis[id]); const k = pickaveis.indexOf(balcoesVis[id]); if (k >= 0) pickaveis.splice(k, 1); balcoesVis[id] = null; }
+    const L = S.balcoes[id]; if (!L) continue;
+    const cor = COR[id], clara = COR[id + 'Bolso'], g = new THREE.Group();
+    g.add(malha(geo('balcao' + id, () => vBalcaoChef(cor, clara).build(BALCAO.s, { origin: [0.5, 0, 0.5] }))));
+    const nome = id === 'popi' ? 'Cantinho da Popi' : 'Cantinho do Popo';
+    const pl = placaDeTexto(texturaTexto([[nome, 1, '#' + cor.toString(16).padStart(6, '0')]], 256, 48, '#fff6d8', '#' + clara.toString(16).padStart(6, '0')), 0.64, 0.12);
+    // a plaquinha fica em pé em cima da frente do toldo, presa em dois palitos
+    for (const x of [-0.22, 0.22]){ const pe = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.12, 0.02), new THREE.MeshLambertMaterial({ color: 0xf6f4ef })); pe.position.set(x, BALCAO.placa[0] - 0.09, BALCAO.placa[1] - 0.01); g.add(pe); }
+    pl.position.set(0, BALCAO.placa[0], BALCAO.placa[1]); g.add(pl);
+    g.position.set(L[0] + 0.5, 0, L[1] + 0.5);
+    g.traverse(o => { o.userData.alvo = { k: id }; });
+    scene.add(g); pickaveis.push(g); balcoesVis[id] = g;
+  }
+}
+// senta no banquinho, de frente para a câmera; levanta antes de sair andando
+function sentarNoBalcao(A){
+  const P = A.p(), b = S.balcoes && S.balcoes[A.id]; if (!b) return;
+  const gc = P.corpo.children[0].geometry; if (!gc.boundingBox) gc.computeBoundingBox();
+  P.pontos = []; P.estado = 'parado'; P.sentado = BALCAO.assento + 0.004 - gc.boundingBox.min.y * P.g.scale.y;
+  P.colocar(b[0] + 0.5, b[1] + 0.5 + BALCAO.banco); P.ang = P.angAlvo = 0; A.sentado = true;
+}
+function levantarDoBalcao(A){ const P = A.p(); if (!A.sentado) return; A.sentado = false; P.sentado = 0; P.colocar(P.pos.x, P.pos.y); }
 function colocarChef(A){
   const P = A.p(); P.g.visible = true; P.estado = 'parado'; P.pontos = []; P.aoChegar = null; P.sentado = 0; P.trab = null; P.ferramenta(null);
-  P.vestirTraje('cozinheiro'); P.colocar(...postoChef(A)); A.faz = null; A.dormindo = false; A.saindo = false;
+  P.vestirTraje('cozinheiro'); P.colocar(...postoChef(A)); A.faz = null; A.dormindo = false; A.saindo = false; A.sentado = false;
+  sentarNoBalcao(A);
 }
 // numa cena com os dois, eles largam o que estavam fazendo (a receita que estavam levando não sai do celeiro)
-function pararChefs(){ for (const id in CHEFS){ const A = CHEFS[id], P = A.p(); A.faz = null; A.saindo = false; if (P){ P.trab = null; P.pontos = []; P.aoChegar = null; P.estado = 'parado'; P.ferramenta(null); } } }
+function pararChefs(){ for (const id in CHEFS){ const A = CHEFS[id], P = A.p(); A.faz = null; A.saindo = false; if (P) levantarDoBalcao(A); if (P){ P.trab = null; P.pontos = []; P.aoChegar = null; P.estado = 'parado'; P.ferramenta(null); } } }
 // ao abrir o jogo (ou ao terminar a cena): a moto na vaga, os dois pegáveis (o menu deles) e no lugar de cada um
 function montarMoradores(){
   if (!moraPopo() || !popoAPe) return;
   moradoresMontados = true;
   if (!S.motoVaga) S.motoVaga = vagaDaMoto();
   if (!motoAndando) estacionarMoto();
+  montarBalcoes();
   for (const id in CHEFS){
     const A = CHEFS[id], P = A.p();
     if (!pickaveis.includes(P.g)) pickaveis.push(P.g);
@@ -33705,6 +33781,7 @@ function montarMoradores(){
   }
 }
 function irFazer(A, P, fab, tipo, r){
+  levantarDoBalcao(A);
   A.faz = { fab, tipo, r };
   const [x, z] = alvoMundo({ k: 'fabrica', id: fab });
   andarAte(P, x, z, () => {
@@ -33736,14 +33813,14 @@ function atualizarChef(A, dt){
     if (dormir) return;
     // de manhã (ou depois de uma cena que escondeu os dois), sai pela porta da casa
     P.g.visible = true; P.estado = 'parado'; P.pontos = []; P.aoChegar = null; P.sentado = 0; P.trab = null; P.ferramenta(null);
-    P.vestirTraje('cozinheiro'); P.colocar(...HUD_PORTA); P.pulo = 0.4;
-    A.faz = null; A.saindo = false; A.dormindo = false; A.pensa = 0.8;
+    P.vestirTraje('cozinheiro'); P.sentado = 0; P.colocar(...HUD_PORTA); P.pulo = 0.4;
+    A.faz = null; A.saindo = false; A.dormindo = false; A.sentado = false; A.pensa = 0.8;
     if (A.dormiu){ A.dormiu = false; if (pertoDaCamera(P.pos.x, P.pos.y, 10)) falar(P, variar(FALAS_CHEF_BOMDIA), 2.6); }
     return;
   }
   if (A.saindo || P.estado !== 'parado') return;
   if (dormir){
-    A.saindo = true; A.faz = null;
+    levantarDoBalcao(A); A.saindo = true; A.faz = null;
     if (pertoDaCamera(P.pos.x, P.pos.y, 10)) falar(P, variar(FALAS_CHEF_NOITE), 2.6);
     andarAte(P, ...HUD_PORTA, () => { P.g.visible = false; A.saindo = false; A.dormindo = true; A.dormiu = true; });
     return;
@@ -33761,9 +33838,11 @@ function atualizarChef(A, dt){
       irFazer(A, P, a.fab, 'produzir', a.r); return;
     }
   }
-  // sem nada para fazer: fica no posto, de frente para a câmera, e de vez em quando diz o que falta para o pedido
-  const [px, pz] = postoChef(A);
-  if (Math.hypot(P.pos.x - px, P.pos.y - pz) > 0.6){ andarAte(P, px, pz, () => P.olhar(cam.alvo.x + 3, cam.alvo.z + 3)); return; }
+  // sem nada para fazer: vai para o banquinho do balcão (sem balcão, fica no posto de frente para a câmera) e de vez em quando
+  // diz o que falta para o pedido
+  const [px, pz] = postoChef(A), temBalcao = !!(S.balcoes && S.balcoes[A.id]);
+  if (!A.sentado && Math.hypot(P.pos.x - px, P.pos.y - pz) > (temBalcao ? 0.05 : 0.6)){ andarAte(P, px, pz, () => { if (temBalcao) sentarNoBalcao(A); else P.olhar(cam.alvo.x + 3, cam.alvo.z + 3); }); return; }
+  if (temBalcao && !A.sentado) sentarNoBalcao(A);
   if (A.falta && PRODUTOS[A.falta] && (A.tFala -= MORA_POPO.pensa) <= 0){
     A.tFala = rnd(30, 50);
     if (pertoDaCamera(P.pos.x, P.pos.y, 9)){ const f = variarF(FALAS_CHEF_FALTA, { c: PRODUTOS[A.falta].nome.toLowerCase() }); falar(P, f, tempoDeLeitura(f)); }
@@ -33805,6 +33884,7 @@ function itensChef(id){
     const prox = planoChefs().acoes.filter(a => a.chef === id).slice(0, 3).map(a => RECEITAS[a.r].nome.toLowerCase());
     if (prox.length) r.estado += ` Na fila ${A.id === 'popi' ? 'dela' : 'dele'}: ${prox.join(', ')}.`;
   }
+  if (S.balcoes && S.balcoes[id] && !A.faz && P.g.visible && chefLigado(id)) r.estado += ` Quando não tem nada para fazer, ${A.id === 'popi' ? 'ela' : 'ele'} espera sentad${A.art} no balcãozinho, na sombra e longe da chuva.`;
   r.classe = chefLigado(id) ? 'bom' : '';
   r.itens.push(chefLigado(id)
     ? { rotulo: `Deixar ${A.art} ${A.nome} de folga`, sub: 'para de cuidar das fábricas até você chamar de novo', icone: id, leve: true, fn: () => { (S.chefsDesligados = S.chefsDesligados || {})[id] = true; salvar(); hud(); } }
