@@ -768,6 +768,17 @@ O Lucas pediu otimizações sem mexer na imagem nem no jogo. O que foi medido e 
 - Saves do mapa 1 (sem `S.mapa`) são convertidos ao abrir (`migrarMapa`, com os terrenos da horta do mapa 3 em `LOTES_MAPA3`): os canteiros vão para o mesmo lugar do seu terreno, e enfeites, bichos, trufas e maçã andam com a sua zona (`mapaNovoX`, `mapaNovoZ`); depois passam pelo mapa 3 e pelo 4.
 - Para testar: `__fazenda.mapa` (`W`, `H`, `tipo`, `andavel`, `rota` e os dados dos lugares), `__fazenda.pessoas()`, e `__fazenda.desenho()` e `malhas()` para ver quanto a cena desenha.
 
+## Desvio entre personagens
+
+O Lucas reclamou que os personagens se atravessavam. A rota continua sendo o A* sem ninguém no caminho; o desvio é local, passo a passo (`passoComDesvio`, constantes em `DESVIO`).
+
+- Entram os `Porco` (a família, os ajudantes, os visitantes), o Kevin e a Picoca: cada um se registra no começo do seu `update` (`registrarAndarilho`) e o desvio de um quadro olha quem se registrou no quadro anterior (`ANDARILHOS`, virado em `quadro()`). Só conta quem está visível e é filho direto da cena. Os bichos, a Luma e os nanos não entram.
+- Não desvia: em cena (`cine`), perto do fim do caminho (`DESVIO.fim`, para chegar no lugar exato), quem está no alto, sentado ou montado, e quem tem `semDesvio`. O raio de cada um é `raioColisao` ou sai da escala (`raioAndarilho`).
+- Quem está na frente, perto, faz o passo puxar para o lado oposto. De frente um para o outro, cada um vai para a sua direita, então não ficam dançando. O passo só vale se o ladrilho de destino for andável, sem atravessar cerca nem cortar quina.
+- Ponto da rota em cima de alguém parado é pulado quando a reta até o seguinte é andável (`retaAndavel`). Sem isso o andarilho ficava rodando em volta de quem estava no centro do ladrilho.
+- Sem saída (uma ponte, uma porteira ocupada), espera; depois de `DESVIO.espera` segundos segue reto por `DESVIO.reto` segundos, atravessando. Pode haver um encostão rápido, mas ninguém trava.
+- Teste: dois andarilhos (Beto e Jaca) parado no caminho, de frente, na porteira, na ponte e se cruzando. Os cinco chegam, com a menor distância entre os centros de 0,32 (ponte) a 0,57.
+
 ## Terreno do canto Sul
 
 - Arrendado no nível 30 (`ARRENDAMENTO`; `S.canto` é 1 depois de pagar e 2 depois que o Ed tira a cerca). A cerca tirada é a de baixo da fazenda, da passagem do coletor até o fim do mapa, menos a do curral novo, se ele já foi comprado.
