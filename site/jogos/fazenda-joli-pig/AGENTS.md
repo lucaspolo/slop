@@ -772,12 +772,16 @@ O Lucas pediu otimizações sem mexer na imagem nem no jogo. O que foi medido e 
 
 O Lucas reclamou que os personagens se atravessavam. A rota continua sendo o A* sem ninguém no caminho; o desvio é local, passo a passo (`passoComDesvio`, constantes em `DESVIO`).
 
-- Entram os `Porco` (a família, os ajudantes, os visitantes), o Kevin e a Picoca: cada um se registra no começo do seu `update` (`registrarAndarilho`) e o desvio de um quadro olha quem se registrou no quadro anterior (`ANDARILHOS`, virado em `quadro()`). Só conta quem está visível e é filho direto da cena. Os bichos, a Luma e os nanos não entram.
-- Não desvia: em cena (`cine`), perto do fim do caminho (`DESVIO.fim`, para chegar no lugar exato), quem está no alto, sentado ou montado, e quem tem `semDesvio`. O raio de cada um é `raioColisao` ou sai da escala (`raioAndarilho`).
+- Entram os `Porco` (a família, os ajudantes, os visitantes), o Kevin, a Picoca, a Luma, os galos no chão, os bichos dos cercados (galinhas, pintinhos, vacas e patos) e as nanos e a Lúcia das artes. Cada um se registra a cada quadro (`registrarAndarilho`) e o desvio de um quadro olha quem se registrou no anterior (`ANDARILHOS`, virado em `quadro()`). Só conta quem está visível e é filho direto da cena. As nanos do Nano Hostel (na ruazinha delas, fora do mapa) e os bichos da mata e do lago não entram.
+- O que cada um pode trazer: `raioColisao` (senão sai da escala, `raioAndarilho`; os bichos em `RAIO_BICHO`), `podePisar(x, z)` (senão, ladrilho andável sem cerca), `desvioFim` (a distância do fim em que para de desviar, `DESVIO.fim` por padrão), `desvioEspera` e `desistir()` (o que faz quando cansa de esperar; sem isso, passa reto).
+- Não desvia: em cena (`cine`), perto do fim do caminho, quem está no alto, voando, sentado ou montado, e quem tem `semDesvio`. Quem vai encontrar alguém (o fim do caminho colado nele: o Ed indo até a galinha, o pintinho atrás da mãe, a nano subindo nas costas do Ed) não desvia desse alguém (`DESVIO.encontro`).
+- Os bichos usam o alvo como caminho e só pisam no pasto, com folga da cerca (`noPasto`), ou na água quando o pato nada. Cansados de esperar (0,6 s), desistem do alvo e escolhem outro, e trocam o alvo que alguém parado ocupa. O pato indo e voltando do lago pela rampa e o bicho pulando não desviam.
+- As nanos não desviam umas das outras (andam em bando e carregam coisas juntas), e a que está em cima de alguma coisa (`n.chao`) também não. O passo delas e da Lúcia passa por `passoNano`, dentro de `nanoVai` e `luVai`.
 - Quem está na frente, perto, faz o passo puxar para o lado oposto. De frente um para o outro, cada um vai para a sua direita, então não ficam dançando. O passo só vale se o ladrilho de destino for andável, sem atravessar cerca nem cortar quina.
 - Ponto da rota em cima de alguém parado é pulado quando a reta até o seguinte é andável (`retaAndavel`). Sem isso o andarilho ficava rodando em volta de quem estava no centro do ladrilho.
 - Sem saída (uma ponte, uma porteira ocupada), espera; depois de `DESVIO.espera` segundos segue reto por `DESVIO.reto` segundos, atravessando. Pode haver um encostão rápido, mas ninguém trava.
-- Teste: dois andarilhos (Beto e Jaca) parado no caminho, de frente, na porteira, na ponte e se cruzando. Os cinco chegam, com a menor distância entre os centros de 0,32 (ponte) a 0,57.
+- Teste: dois andarilhos (Beto e Jaca) parado no caminho, de frente, na porteira, na ponte e se cruzando. Os cinco chegam, com a menor distância entre os centros de 0,46 a 0,55.
+- Teste dos bichos: 180 s de vida dos cercados em passos de 1/30 s, sem desenhar (`__fazenda.desvio`: `ani`, `virar`, `noPasto`, `pastoDe`). Com o save do nível 66 (44 bichos), os pares encostados (menos de 70% da soma dos raios) caíram de 0,66% para 0,16% das amostras, e a conta dos bichos custa uns 0,1 ms por quadro.
 
 ## Terreno do canto Sul
 

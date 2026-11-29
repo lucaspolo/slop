@@ -1721,10 +1721,30 @@ const andavel = (x, z) => { const t = tipo(x, z); return !!t && t !== 'cerca' &&
 // dois indo para o mesmo canto), passa reto por um tempo, como antes. Não vale nas cenas (posições combinadas), perto do fim
 // do caminho (dois podem ir para a mesma porta), para quem está no alto, sentado ou montado, nem para quem não está solto
 // na cena (os pilotos da moto, os bonecos do visualizador). Quem entra na conta é quem andou no quadro anterior
-// (ANDARILHOS.antes): Porco, Kevin e a Picoça se registram em update
-const DESVIO = { folga: 0.06, olha: 0.55, fim: 0.45, espera: 1.4, reto: 1.2, lado: 1.3 };
+// (ANDARILHOS.antes): Porco, Kevin, a Picoça, a Luma, os galos, os bichos dos cercados e as nanos das artes se registram
+// a cada quadro. Quem vai encontrar alguém (o fim do caminho está colado nele) não desvia desse alguém. Cada um pode trazer
+// o seu raio (raioColisao), onde pode pisar (podePisar), a distância do fim em que para de desviar (desvioFim), quanto
+// espera (desvioEspera) e o que faz quando cansa de esperar (desistir; sem isso, passa reto)
+const DESVIO = { folga: 0.06, olha: 0.55, fim: 0.45, espera: 1.4, reto: 1.2, lado: 1.3, encontro: 0.15 };
 const ANDARILHOS = { antes: [], agora: [], quadro: 0 };
-function registrarAndarilho(eu){ if (eu.g.parent === scene && eu.g.visible) ANDARILHOS.agora.push(eu); }
+function registrarAndarilho(eu){
+  if (eu.regQuadro === ANDARILHOS.quadro || eu.g.parent !== scene || !eu.g.visible) return;
+  eu.regQuadro = ANDARILHOS.quadro; ANDARILHOS.agora.push(eu);
+}
+// para onde o outro está indo agora (só se andou no quadro anterior): o próximo ponto do caminho ou o alvo
+function rumoDe(o){
+  if (!(o.passoQuadro >= ANDARILHOS.quadro - 1)) return null;
+  return (o.pontos && o.pontos[0]) || o.alvo || null;
+}
+// o pasto tem o ponto, com folga da cerca (os bichos não saem dele desviando)
+const PASTO_SET = new WeakMap();
+function noPasto(P, x, z, m = 0.15){
+  let c = PASTO_SET.get(P);
+  if (!c || c.n !== P.length){ c = { n: P.length, s: new Set(P.map(([a, b]) => a + ',' + b)) }; PASTO_SET.set(P, c); }
+  const S2 = c.s, tx = Math.floor(x), tz = Math.floor(z), fx = x - tx, fz = z - tz, tem = (a, b) => S2.has(a + ',' + b);
+  if (!tem(tx, tz)) return false;
+  return !(fx < m && !tem(tx - 1, tz)) && !(fx > 1 - m && !tem(tx + 1, tz)) && !(fz < m && !tem(tx, tz - 1)) && !(fz > 1 - m && !tem(tx, tz + 1));
+}
 function virarQuadroAndarilhos(){ ANDARILHOS.antes = ANDARILHOS.agora; ANDARILHOS.agora = []; ANDARILHOS.quadro++; }
 // a reta de (ax, az) a (bx, bz) só passa por ladrilhos andáveis (sem cortar quina) e não cruza a cerca do espaço de eventos
 function retaAndavel(ax, az, bx, bz){
@@ -1739,12 +1759,25 @@ function retaAndavel(ax, az, bx, bz){
   return true;
 }
 const raioAndarilho = o => o.raioColisao || (o instanceof Kevin ? 0.16 : 0.2 * o.g.scale.x);
+// o nano anda no mundo por g.position; para a conta do desvio ele ganha um pos de leitura (x, y = z do mundo)
+function nanoAndarilho(n, raio = 0.05){
+  if (!n.pos){ const g = n.g; n.pos = { get x(){ return g.position.x; }, get y(){ return g.position.z; } }; n.nano = true; n.raioColisao = raio; n.desvioFim = 0.25; }
+  return n;
+}
+// o passo de uma nano (ou da Lúcia) até (x, z), já com o desvio; null para seguir reto
+function passoNano(n, x, z, dx, dz, d, p, dt){
+  if ((n.chao || 0) > 0.05 || n.g.parent !== scene) return null;
+  nanoAndarilho(n, n.lu ? 0.07 : 0.05); registrarAndarilho(n);
+  n.pontos = [[x, z]];
+  return passoComDesvio(n, dx, dz, d, p, dt);
+}
 // o passo de quem anda em direção a (dx, dz), a d de distância: devolve o deslocamento já com o desvio, ou null para seguir reto
 function passoComDesvio(eu, dx, dz, d, passo, dt){
-  if (cine || eu.alt || eu.sentado || eu.montado || eu.semDesvio || eu.g.parent !== scene || !eu.g.visible) return null;
+  eu.passoQuadro = ANDARILHOS.quadro;
+  if (cine || eu.alt || eu.voo || eu.sentado || eu.montado || eu.semDesvio || eu.g.parent !== scene || !eu.g.visible) return null;
   if (eu.retoAte && performance.now() < eu.retoAte) return null;
   const fim = eu.pontos[eu.pontos.length - 1];
-  if (!fim || Math.hypot(fim[0] - eu.pos.x, fim[1] - eu.pos.y) < DESVIO.fim) return null;
+  if (!fim || Math.hypot(fim[0] - eu.pos.x, fim[1] - eu.pos.y) < (eu.desvioFim ?? DESVIO.fim)) return null;
   const rEu = raioAndarilho(eu);
   // um ponto do caminho (que não seja o último) em cima de alguém fica para trás: vai direto para o seguinte, se der. Sem
   // isso, quem deu a volta em alguém parado no meio do caminho voltava para o ponto dele e ficava rodando em volta
@@ -1759,32 +1792,40 @@ function passoComDesvio(eu, dx, dz, d, passo, dt){
   const ux = dx / d, uz = dz / d;
   let lx = 0, lz = 0, perto = false;
   for (const o of ANDARILHOS.antes){
-    if (o === eu || !o.g.visible || o.g.parent !== scene || o.alt || o.sentado || o.montado) continue;
+    if (o === eu || !o.g.visible || o.g.parent !== scene || o.alt || o.voo || o.sentado || o.montado || (eu.nano && o.nano)) continue;
     const ox = o.pos.x - eu.pos.x, oz = o.pos.y - eu.pos.y, dist = Math.hypot(ox, oz), lim = rEu + raioAndarilho(o) + DESVIO.folga;
     if (dist > lim + DESVIO.olha || dist < 1e-5) continue;
+    // vai encontrar esse aí (o Ed indo até a galinha, o pintinho atrás da mãe): não desvia dele
+    if (Math.hypot(o.pos.x - fim[0], o.pos.y - fim[1]) < lim + DESVIO.encontro) continue;
     const frente = (ox * ux + oz * uz) / dist;
     if (frente < 0.15) continue;
     // o lado: para longe do outro; de frente um para o outro, cada um pela sua direita
     let lado = (ux * oz - uz * ox) >= 0 ? 1 : -1;
-    if (o.estado === 'andando' && o.pontos.length){ const q = o.pontos[0], vx = q[0] - o.pos.x, vz = q[1] - o.pos.y, vd = Math.hypot(vx, vz) || 1; if ((vx * ux + vz * uz) / vd < -0.6) lado = 1; }
+    const q = rumoDe(o);
+    if (q){ const vx = q[0] - o.pos.x, vz = q[1] - o.pos.y, vd = Math.hypot(vx, vz) || 1; if ((vx * ux + vz * uz) / vd < -0.6) lado = 1; }
     const k = Math.min(1, (lim + DESVIO.olha - dist) / DESVIO.olha) * frente;
     lx += uz * lado * k; lz += -ux * lado * k;
     if (dist < lim && frente > 0.6) perto = true;
   }
-  if (!lx && !lz){ eu.espera = 0; return pulou ? [ux * Math.min(passo, d), uz * Math.min(passo, d)] : null; }
+  if (!lx && !lz){ eu.esperaDesvio = 0; return pulou ? [ux * Math.min(passo, d), uz * Math.min(passo, d)] : null; }
   const pode = (mx, mz) => {
     const nx = eu.pos.x + mx, nz = eu.pos.y + mz, ax = Math.floor(eu.pos.x), az = Math.floor(eu.pos.y), bx = Math.floor(nx), bz = Math.floor(nz);
+    if (eu.podePisar) return eu.podePisar(nx, nz);
     if (ax === bx && az === bz) return true;
     return andavel(bx, bz) && !cruzaCerca(ax, az, bx, bz) && (ax === bx || az === bz || (andavel(ax, bz) && andavel(bx, az)));
   };
   // anda na diagonal entre o caminho e o lado (o lado pesa até DESVIO.lado); perto demais, só de lado
   const fx = perto ? 0 : ux, fz = perto ? 0 : uz, mx = fx + lx * DESVIO.lado, mz = fz + lz * DESVIO.lado, mn = Math.hypot(mx, mz) || 1;
   const m = [mx / mn * passo, mz / mn * passo];
-  if (pode(...m)){ eu.espera = 0; return m; }
-  // sem lugar para desviar: se ainda não encostou, segue reto; encostado, espera um pouco e depois passa reto
+  if (pode(...m)){ eu.esperaDesvio = 0; return m; }
+  // sem lugar para desviar: se ainda não encostou, segue reto; encostado, espera um pouco e depois passa reto (ou desiste)
   if (!perto) return null;
-  eu.espera = (eu.espera || 0) + dt;
-  if (eu.espera > DESVIO.espera){ eu.espera = 0; eu.retoAte = performance.now() + DESVIO.reto * 1000; return null; }
+  eu.esperaDesvio = (eu.esperaDesvio || 0) + dt;
+  if (eu.esperaDesvio > (eu.desvioEspera ?? DESVIO.espera)){
+    eu.esperaDesvio = 0;
+    if (eu.desistir){ eu.desistir(); return [0, 0]; }
+    eu.retoAte = performance.now() + DESVIO.reto * 1000; return null;
+  }
   return [0, 0];
 }
 // A* em 8 direções sobre os ladrilhos, com a lista aberta num heap binário (o mapa tem uns 2.600 ladrilhos)
@@ -3671,7 +3712,7 @@ let luma = null, portinha = null;
 function criarLuma(){
   const L = montarLuma(false), raiz = new THREE.Group();
   raiz.add(L.g); raiz.visible = false; scene.add(raiz);
-  luma = { nome: 'luma', L, g: raiz, pos: new THREE.Vector2(PORTINHA.x, PORTINHA.dentro), ang: 0, angAlvo: 0, pontos: [], vel: LUMA_JOGO.vel,
+  luma = { nome: 'luma', L, g: raiz, pos: new THREE.Vector2(PORTINHA.x, PORTINHA.dentro), ang: 0, angAlvo: 0, pontos: [], vel: LUMA_JOGO.vel, raioColisao: 0.15,
     estado: 'dentro', acao: '', ta: 0, prox: rnd(...LUMA_JOGO.primeira), fora: 0, limite: 0, mordeu: false, mordido: false, forcarMordida: false, lugares: null,
     bola: { m: malhaBolinha(), boca: true, pos: new THREE.Vector2(), v: new THREE.Vector2(), y: 0, vy: 0 },
     topo(){ return new THREE.Vector3(this.pos.x, 0.8 + this.g.position.y, this.pos.y); } };
@@ -3861,10 +3902,13 @@ function atualizarLuma(dt, t){
   }
   if (cine && !L.cena){ lumaRecolher(); return; }
   L.fora += dt; L.ta += dt;
-  // anda
+  registrarAndarilho(L);
+  // anda (desviando de quem estiver na frente, como os outros)
   if (L.pontos.length){
     const p = L.pontos[0], dx = p[0] - L.pos.x, dz = p[1] - L.pos.y, d = Math.hypot(dx, dz), passo = L.vel * dt;
-    if (d <= passo){ L.pos.set(p[0], p[1]); L.pontos.shift(); }
+    const desvio = d > passo ? passoComDesvio(L, dx, dz, d, passo, dt) : null;
+    if (desvio){ L.pos.x += desvio[0]; L.pos.y += desvio[1]; if (desvio[0] || desvio[1]) L.angAlvo = Math.atan2(desvio[0], desvio[1]); }
+    else if (d <= passo){ L.pos.set(p[0], p[1]); L.pontos.shift(); }
     else { L.pos.x += dx / d * passo; L.pos.y += dz / d * passo; L.angAlvo = Math.atan2(dx, dz); }
   }
   const chegou = !L.pontos.length, b = L.bola;
@@ -15106,7 +15150,9 @@ const falarNano = (n, lista = RISO_NANO) => { const f = variar(lista); falar(n.f
 function nanoVai(n, x, z, dt, vel = ARTE_NANO.vel, modo = vel > 0.4 ? 'corre' : 'anda'){
   const g = n.g, dx = x - g.position.x, dz = z - g.position.z, d = Math.hypot(dx, dz), p = vel * dt;
   if (d <= p){ g.position.x = x; g.position.z = z; g.position.y = n.chao || 0; return true; }
-  g.position.x += dx / d * p; g.position.z += dz / d * p; g.rotation.y = Math.atan2(dx, dz);
+  const dv = passoNano(n, x, z, dx, dz, d, p, dt);
+  if (dv){ g.position.x += dv[0]; g.position.z += dv[1]; if (dv[0] || dv[1]) g.rotation.y = Math.atan2(dv[0], dv[1]); }
+  else { g.position.x += dx / d * p; g.position.z += dz / d * p; g.rotation.y = Math.atan2(dx, dz); }
   g.position.y = (n.chao || 0) + Math.abs(Math.sin(n.rig.userData.rig.fase)) * 0.008;
   poseNano(n.rig, dt, modo); return false;
 }
@@ -15197,6 +15243,8 @@ function atualizarArteNano(dt, t){
     for (const n of A.nanos){
       if (n.some) n.cresce = Math.max(0, n.cresce - dt * 4); else if (n.cresce < 1) n.cresce = Math.min(1, n.cresce + dt * 4);
       n.g.scale.setScalar(Math.max(0.01, n.cresce) * n.escala);
+      // as que estão no chão contam no desvio (as grandes dão a volta nelas)
+      if (n.cresce > 0.5 && !((n.chao || 0) > 0.05)){ nanoAndarilho(n, n.lu ? 0.07 : 0.05); registrarAndarilho(n); }
     }
     let fim;
     try { fim = A.def.passo(A, dt, t) || A.t > (A.def.max || ARTE_NANO.max); } catch (e){ console.error(e); fim = true; }
@@ -15960,7 +16008,9 @@ function luVai(n, x, z, dt, vel = ARTE_LUCIA.vel){
   const g = n.g, dx = x - g.position.x, dz = z - g.position.z, d = Math.hypot(dx, dz), p = vel * dt;
   n.fase += dt * (vel > 0.6 ? 18 : 14);
   if (d <= p){ g.position.x = x; g.position.z = z; g.position.y = n.chao || 0; return true; }
-  g.position.x += dx / d * p; g.position.z += dz / d * p; g.rotation.y = Math.atan2(dx, dz);
+  const dv = passoNano(n, x, z, dx, dz, d, p, dt);
+  if (dv){ g.position.x += dv[0]; g.position.z += dv[1]; if (dv[0] || dv[1]) g.rotation.y = Math.atan2(dv[0], dv[1]); }
+  else { g.position.x += dx / d * p; g.position.z += dz / d * p; g.rotation.y = Math.atan2(dx, dz); }
   g.position.y = (n.chao || 0) + Math.abs(Math.sin(n.fase)) * 0.014;
   return false;
 }
@@ -16006,6 +16056,8 @@ function atualizarArteLucia(dt, t){
     for (const n of A.nanos){
       if (n.some) n.cresce = Math.max(0, n.cresce - dt * 4); else if (n.cresce < 1) n.cresce = Math.min(1, n.cresce + dt * 4);
       n.g.scale.setScalar(Math.max(0.01, n.cresce) * n.escala);
+      // as que estão no chão contam no desvio (as grandes dão a volta nelas)
+      if (n.cresce > 0.5 && !((n.chao || 0) > 0.05)){ nanoAndarilho(n, n.lu ? 0.07 : 0.05); registrarAndarilho(n); }
     }
     let fim;
     try { fim = A.def.passo(A, dt, t) || A.t > (A.def.max || ARTE_LUCIA.max); } catch (e){ console.error(e); fim = true; }
@@ -23243,7 +23295,7 @@ function criarGalo(id){
     piv.add(m); corpo.add(piv); return piv;
   };
   const G = { id, P, g, corpo, cabeca: peca('cabeca'), asaE: peca('asaE'), asaD: peca('asaD'), nome: 'galo',
-    pos: new THREE.Vector2(P.mourao[0] + 0.5, P.mourao[1] + 0.5), y: ALTURA_MOURAO, ang: P.ry, angAlvo: P.ry, cab: 0, cabAlvo: 0,
+    pos: new THREE.Vector2(P.mourao[0] + 0.5, P.mourao[1] + 0.5), y: ALTURA_MOURAO, ang: P.ry, angAlvo: P.ry, cab: 0, cabAlvo: 0, raioColisao: 0.15,
     estado: 'poleiro', modo: '', anim: '', tAnim: 0, ta: 0, prox: rnd(2, 6), pontos: [], vel: GALO_JOGO.vel, voo: null, res: null, fase: 0, cantou: 0,
     topo(){ return new THREE.Vector3(this.g.position.x, this.g.position.y + 1.0, this.g.position.z); } };
   g.traverse(o => { o.userData.alvo = { k: 'galo', id }; }); pickaveis.push(g);
@@ -23402,9 +23454,12 @@ function atualizarGalo(G, dt, t){
       break;
     }
     case 'chao': {
+      registrarAndarilho(G);
       if (G.pontos.length){
         const p = G.pontos[0], dx = p[0] - G.pos.x, dz = p[1] - G.pos.y, d = Math.hypot(dx, dz), passo = G.vel * dt;
-        if (d <= passo){ G.pos.set(p[0], p[1]); G.pontos.shift(); } else { G.pos.x += dx / d * passo; G.pos.y += dz / d * passo; G.angAlvo = Math.atan2(dx, dz); }
+        const desvio = d > passo ? passoComDesvio(G, dx, dz, d, passo, dt) : null;
+        if (desvio){ G.pos.x += desvio[0]; G.pos.y += desvio[1]; if (desvio[0] || desvio[1]) G.angAlvo = Math.atan2(desvio[0], desvio[1]); }
+        else if (d <= passo){ G.pos.set(p[0], p[1]); G.pontos.shift(); } else { G.pos.x += dx / d * passo; G.pos.y += dz / d * passo; G.angAlvo = Math.atan2(dx, dz); }
         anda = true; G.fase += dt * (G.vel > 1.5 ? 26 : 16);
       }
       if (G.modo === 'ciume') galoCiume(G, dt);
@@ -25037,6 +25092,8 @@ class Porco {
 
 // animais
 const ANI = [];
+// o raio de cada bicho no desvio entre personagens (a vaca é comprida: o raio cobre o meio dela)
+const RAIO_BICHO = { galinha: 0.17, pato: 0.16, vaca: 0.4 };
 class Bicho {
   constructor(d){
     this.d = d;
@@ -25049,6 +25106,24 @@ class Bicho {
     this.bolha = null; this.pulo = 0; this.atualizarBolha();
   }
   get pasto(){ return pastoDe(this.d.tipo, this.d.c); }
+  // para o desvio entre personagens: o caminho é o alvo; o raio sai do bicho; ele só pisa no pasto (ou na água, nadando) e,
+  // cansado de esperar, desiste do alvo e escolhe outro
+  get pontos(){ return this.alvo ? [this.alvo] : []; }
+  get raioColisao(){ return this.d.pinto ? 0.09 : RAIO_BICHO[this.d.tipo] || 0.18; }
+  get semDesvio(){ return !!(this.nado && this.nado.fase !== 'nadando') || this.pulo > 0; }
+  podePisar(x, z){ return this.nado ? naAgua(x, z) : noPasto(this.pasto, x, z); }
+  desistir(){ this.alvo = null; this.espera = rnd(0.3, 1); }
+  get desvioFim(){ return 0.15; }
+  get desvioEspera(){ return 0.6; }
+  // o passo até o alvo, com o desvio; o alvo ocupado por quem está parado (que não é a mãe do pintinho) é trocado por outro
+  andarAte(dx, dz, d, p, dt){
+    if ((this.tOcupado = (this.tOcupado || 0) - dt) <= 0){
+      this.tOcupado = 0.4;
+      const r = this.raioColisao, a = this.alvo;
+      if (!cine && ANDARILHOS.antes.some(o => o !== this && o.g.visible && !rumoDe(o) && !(this.d.pinto && o.d && o.d.id === this.d.mae) && Math.hypot(o.pos.x - a[0], o.pos.y - a[1]) < r + raioAndarilho(o))){ this.desistir(); return null; }
+    }
+    return d > p ? passoComDesvio(this, dx, dz, d, p, dt) : null;
+  }
   // o desenho: pintinho (galinha que ainda não cresceu), galinha ou vaca
   trocarModelo(){
     if (this.m) this.g.remove(this.m);
@@ -25067,13 +25142,19 @@ class Bicho {
   }
   update(dt, t){
     confortoDoBicho(this, dt);
+    registrarAndarilho(this);
     if (this.d.tipo === 'pato') return this.updatePato(dt, t);
     const vel = this.d.pinto ? 1.15 : this.d.tipo === 'galinha' ? 0.9 : 0.45;
     if (!this.res){
       if (this.alvo){
         const dx = this.alvo[0] - this.pos.x, dz = this.alvo[1] - this.pos.y, d = Math.hypot(dx, dz);
         if (d < 0.05){ this.alvo = null; this.espera = this.d.pinto ? rnd(0.4, 1.4) : rnd(1.2, this.d.tipo === 'galinha' ? 4 : 7); }
-        else { const p = Math.min(d, vel * dt); this.pos.x += dx / d * p; this.pos.y += dz / d * p; this.ang = anguloPerto(this.ang, Math.atan2(dx, dz), Math.min(1, dt * 6)); this.fase += dt * (this.d.tipo === 'galinha' ? 16 : 7); }
+        else {
+          const p = Math.min(d, vel * dt), dv = this.andarAte(dx, dz, d, p, dt);
+          if (!this.alvo){}
+          else if (dv){ this.pos.x += dv[0]; this.pos.y += dv[1]; if (dv[0] || dv[1]){ this.ang = anguloPerto(this.ang, Math.atan2(dv[0], dv[1]), Math.min(1, dt * 6)); this.fase += dt * (this.d.tipo === 'galinha' ? 16 : 7); } }
+          else { this.pos.x += dx / d * p; this.pos.y += dz / d * p; this.ang = anguloPerto(this.ang, Math.atan2(dx, dz), Math.min(1, dt * 6)); this.fase += dt * (this.d.tipo === 'galinha' ? 16 : 7); }
+        }
       } else {
         this.espera -= dt;
         // o pintinho anda atrás da mãe: quando ela se afasta, ele vai para pertinho dela, do lado de trás
@@ -25114,7 +25195,12 @@ class Bicho {
     else if (this.alvo){
       const dx = this.alvo[0] - this.pos.x, dz = this.alvo[1] - this.pos.y, d = Math.hypot(dx, dz);
       if (d < 0.05){ this.alvo = null; this.espera = this.nado ? (this.nado.pts.length ? 0 : rnd(0.4, 2.4)) : rnd(1.2, 4); }
-      else { const p = Math.min(d, vel * dt); this.pos.x += dx / d * p; this.pos.y += dz / d * p; this.ang = anguloPerto(this.ang, Math.atan2(dx, dz), Math.min(1, dt * 6)); this.fase += dt * (agua ? 4 : 11); }
+      else {
+        const p = Math.min(d, vel * dt), dv = this.semDesvio ? null : this.andarAte(dx, dz, d, p, dt);
+        if (!this.alvo){}
+        else if (dv){ this.pos.x += dv[0]; this.pos.y += dv[1]; if (dv[0] || dv[1]){ this.ang = anguloPerto(this.ang, Math.atan2(dv[0], dv[1]), Math.min(1, dt * 6)); this.fase += dt * (agua ? 4 : 11); } }
+        else { this.pos.x += dx / d * p; this.pos.y += dz / d * p; this.ang = anguloPerto(this.ang, Math.atan2(dx, dz), Math.min(1, dt * 6)); this.fase += dt * (agua ? 4 : 11); }
+      }
     } else {
       this.espera -= dt;
       if (this.espera <= 0) this.decidirPato();
@@ -37595,7 +37681,7 @@ async function iniciar(){
   requestAnimationFrame(quadro);
   // num jogo novo a cena inicial começa sozinha e a ajuda de começo abre no fim dela
   if (!novo && fora > 60) setTimeout(() => aviso('A fazenda continuou crescendo enquanto você estava fora!'), 400);
-  window.__fazenda = { mapaDebug: { tipo, andavel, W, H, ZONAS }, chefs: { CHEFS, estFab, plano: n => planoChefs(n), montar: montarMoradores, rodada: f => rodadaChefsAoAbrir(f), vagas: vagasLivres, moto: () => motoAndando, dormir: horaDeDormir, cine: id => iniciarCine(id), itens: itensChef }, feira: ganchoFeira(), resgate: ganchoResgate(), planeta: { PLANETA, viagem: () => viagem, obj: () => S.planeta, vis: () => PLANETA_VIS, foguete: () => FOG_VIS, feira: () => abrirFeiraPlaneta(cine), trocar: trocarNoPlaneta, motivo: motivoViagem }, bloco: { BLOCO, estado: () => bloco, sair: sairBloco, entrar: entrarNoBloco, acabar: acabarBloco, motivo: motivoBloco }, engenho: { CANAVIAL, vis: () => CANAVIAL_VIS, colher: colherCanavial, estagio: estagioCanavial }, pier: { PIER, PEIXES, obj: () => S.peixes, vis: () => PIER_VIS, racao: jogarRacaoPeixes, lixo: tirarLixoLago, caderno: abrirCadernoPeixes }, aniversario: { ANIV, obj: () => S.aniversario, vis: () => anivVis, montar: montarAniversario, desmontar: desmontarAniversario, parabens: comecarParabens, conferir: conferirAniversario, agendar: agendarAniversario }, trem: { TREM, TRILHO, vis: () => TREM_VIS, passear: passearDeTrem, grupo: novoGrupoTrem, partir: partirTrem, parada: PARADA_TREM }, pipas: { PIPAS, obj: () => festaPipas, jogo: () => jogoPipa, montar: montarPipas, desmontar: desmontarPipas, jogar: comecarJogoPipa, toque: toquePipa, motivo: motivoPipas }, estufa: { ESTUFA, obj: () => estufa(), plantar: plantarEstufa, colher: colherEstufa, vis: () => ESTUFA_VIS, posVaso: posVasoEstufa }, luciaArte: { artes: ARTES_LUCIA, estado: () => arteLucia, ed: () => ed, forcar: (id, extra) => { if (arteLucia) encerrarArteLucia(); const l = ARTES_LUCIA[id].pode(); return l ? !!iniciarArteLucia(id, Object.assign(l, extra)) : false; } }, nanoArt: { rig: nanoRig, pose: poseNano, cena: () => scene, artes: ARTES_NANO, forcar: (id, extra) => { if (arteNano) encerrarArteNano(); const l = ARTES_NANO[id].pode(); return l ? !!iniciarArteNano(id, Object.assign(l, extra)) : false; }, estado: () => arteNano && { id: arteNano.id, fase: arteNano.fase, t: arteNano.t, x: arteNano.x, z: arteNano.z, nanos: arteNano.nanos.map(n => n.g.getWorldPosition(new THREE.Vector3()).toArray()) }, encerrar: () => encerrarArteNano(), prox: () => arteNanoProx, chapeu: () => chapeuFora, visita: { chamar: () => chamarBeto(), despedir: () => despedirBeto(), estado: () => caminhaoE.estado, caminhao: () => caminhao } }, flores: { rendColmeia, floresDaColmeia, floresComAbelha, itensColmeia, ABELHAS, COLMEIA_SLOTS, FLOR_COLMEIA, itensEnfeite }, reservaPedidos, separadoPedidos, aCaminhoDasFabricas, receitaQueFaz, estFab, RECEITAS, lucia: { visita: visitaDaLucia, obj: () => lucia, pegar: pegarAluguel, achado: sortearAchado, ACHADOS_LUCIA }, musica: { TEMAS, VINHETAS, Musica }, itensDoAlvo: itensDoAlvoBase, canto: { arrendar: arrendarCanto, itens: itensCanto, tirar: executarTirarCerca }, cercados: { comprar: comprarCercado, itens: itensCercadoLote, em: cercadoEm, pasto: PASTO_CERCADO, tipo: (x, z) => tipo(x, z), andavel: (x, z) => andavel(x, z), rota: (a, b, c, d) => rota(a, b, c, d), animais: () => ANI.map(a => ({ tipo: a.d.tipo, c: a.d.c || 0, x: a.pos.x, z: a.pos.y })), comprarAnimal: (tp, c) => comprarAnimal(tp, c), max: tp => maxAnimais(tp), cap: (tp, c) => capCercado(tp, c), comprarPomar: b => comprarPomarLote(b), pomarLote: b => itensPomarLote(b), placas: () => Object.keys(PLACA_CERCADO), beirada: (x, z) => ladrilhoDeBeirada(x, z), livre: (x, z) => livreParaEnfeite(x, z), galos: () => GALOS },
+  window.__fazenda = { mapaDebug: { tipo, andavel, W, H, ZONAS }, desvio: { DESVIO, andarilhos: () => ANDARILHOS.antes, ani: () => ANI, noPasto, pastoDe, galos: () => GALOS, virar: virarQuadroAndarilhos }, chefs: { CHEFS, estFab, plano: n => planoChefs(n), montar: montarMoradores, rodada: f => rodadaChefsAoAbrir(f), vagas: vagasLivres, moto: () => motoAndando, dormir: horaDeDormir, cine: id => iniciarCine(id), itens: itensChef }, feira: ganchoFeira(), resgate: ganchoResgate(), planeta: { PLANETA, viagem: () => viagem, obj: () => S.planeta, vis: () => PLANETA_VIS, foguete: () => FOG_VIS, feira: () => abrirFeiraPlaneta(cine), trocar: trocarNoPlaneta, motivo: motivoViagem }, bloco: { BLOCO, estado: () => bloco, sair: sairBloco, entrar: entrarNoBloco, acabar: acabarBloco, motivo: motivoBloco }, engenho: { CANAVIAL, vis: () => CANAVIAL_VIS, colher: colherCanavial, estagio: estagioCanavial }, pier: { PIER, PEIXES, obj: () => S.peixes, vis: () => PIER_VIS, racao: jogarRacaoPeixes, lixo: tirarLixoLago, caderno: abrirCadernoPeixes }, aniversario: { ANIV, obj: () => S.aniversario, vis: () => anivVis, montar: montarAniversario, desmontar: desmontarAniversario, parabens: comecarParabens, conferir: conferirAniversario, agendar: agendarAniversario }, trem: { TREM, TRILHO, vis: () => TREM_VIS, passear: passearDeTrem, grupo: novoGrupoTrem, partir: partirTrem, parada: PARADA_TREM }, pipas: { PIPAS, obj: () => festaPipas, jogo: () => jogoPipa, montar: montarPipas, desmontar: desmontarPipas, jogar: comecarJogoPipa, toque: toquePipa, motivo: motivoPipas }, estufa: { ESTUFA, obj: () => estufa(), plantar: plantarEstufa, colher: colherEstufa, vis: () => ESTUFA_VIS, posVaso: posVasoEstufa }, luciaArte: { artes: ARTES_LUCIA, estado: () => arteLucia, ed: () => ed, forcar: (id, extra) => { if (arteLucia) encerrarArteLucia(); const l = ARTES_LUCIA[id].pode(); return l ? !!iniciarArteLucia(id, Object.assign(l, extra)) : false; } }, nanoArt: { rig: nanoRig, pose: poseNano, cena: () => scene, artes: ARTES_NANO, forcar: (id, extra) => { if (arteNano) encerrarArteNano(); const l = ARTES_NANO[id].pode(); return l ? !!iniciarArteNano(id, Object.assign(l, extra)) : false; }, estado: () => arteNano && { id: arteNano.id, fase: arteNano.fase, t: arteNano.t, x: arteNano.x, z: arteNano.z, nanos: arteNano.nanos.map(n => n.g.getWorldPosition(new THREE.Vector3()).toArray()) }, encerrar: () => encerrarArteNano(), prox: () => arteNanoProx, chapeu: () => chapeuFora, visita: { chamar: () => chamarBeto(), despedir: () => despedirBeto(), estado: () => caminhaoE.estado, caminhao: () => caminhao } }, flores: { rendColmeia, floresDaColmeia, floresComAbelha, itensColmeia, ABELHAS, COLMEIA_SLOTS, FLOR_COLMEIA, itensEnfeite }, reservaPedidos, separadoPedidos, aCaminhoDasFabricas, receitaQueFaz, estFab, RECEITAS, lucia: { visita: visitaDaLucia, obj: () => lucia, pegar: pegarAluguel, achado: sortearAchado, ACHADOS_LUCIA }, musica: { TEMAS, VINHETAS, Musica }, itensDoAlvo: itensDoAlvoBase, canto: { arrendar: arrendarCanto, itens: itensCanto, tirar: executarTirarCerca }, cercados: { comprar: comprarCercado, itens: itensCercadoLote, em: cercadoEm, pasto: PASTO_CERCADO, tipo: (x, z) => tipo(x, z), andavel: (x, z) => andavel(x, z), rota: (a, b, c, d) => rota(a, b, c, d), animais: () => ANI.map(a => ({ tipo: a.d.tipo, c: a.d.c || 0, x: a.pos.x, z: a.pos.y })), comprarAnimal: (tp, c) => comprarAnimal(tp, c), max: tp => maxAnimais(tp), cap: (tp, c) => capCercado(tp, c), comprarPomar: b => comprarPomarLote(b), pomarLote: b => itensPomarLote(b), placas: () => Object.keys(PLACA_CERCADO), beirada: (x, z) => ladrilhoDeBeirada(x, z), livre: (x, z) => livreParaEnfeite(x, z), galos: () => GALOS },
     galo: { obj: id => GALOS[id], passo: (G, t) => atualizarGalo(G, 0, t || 0), cantar: (id, f) => galoCantar(GALOS[id], f), alarme: m => galoAlarme(m), fugir: id => fugirGalo(id ? GALOS[id] : null), tocar: id => tocarGalo(id), forcarCiume: () => { forcarCiume = true; }, forcarPintinho: () => { forcarPintinho = true; }, proxFujao: v => { proxFujao = v; }, lugar: id => lugarDoEdNoGalo(GALOS[id]), simular: () => simularAnimais(), bicho: id => ANI.find(a => a.d.id === id), PINTINHO, GALO_JOGO, ed: () => ed, luma: () => luma }, objetivos: objetivosPorNivel, matagal: MATAGAL, transito: { soltar: soltarVeiculo, obj: () => carroRua, lista: () => TRAFEGO, espera: () => transitoEspera, saudacao: saudacaoDoEd }, redemoinho: { iniciar: iniciarRedemoinho, obj: () => rd, saci: () => saci, mesh: () => rdMesh, espera: () => rdEspera }, abrirCreditos, nano: () => nanoHostel, mataCine: () => mataCine, bichosNovos: { BICHOS_NOVOS, soltar: soltarBichoNovo, obj: () => bichoNovo, sumir: sumirBichoNovo, prox: () => proxBichoNovo, beiras: beirasLago, arvores: arvoresPomarNaTela, colmeias: colmeiasNaTela, sorteia: sorteiaNovo,
       lugares: () => { const zs = Object.keys(LAGO).map(Number), zl = zs[zs.length >> 1]; return { orla: [Math.min(COL_CURVA - 8, 20), Z_MATA - 1.5], lago: [(LAGO[zl][0] + LAGO[zl][1]) / 2, zl], pomar: POMAR_SLOTS[0], galinheiro: POUSO_GALO.galinheiro.fora, cachoeira: VISITA_CACHOEIRA.centro, colmeia: COLMEIA_SLOTS[(S.colmeias || []).findIndex(Boolean)] || COLMEIA_SLOTS[0] }; } },
     bichosMata: { soltar: soltarBichoMata, obj: () => bichoMata, prox: () => proxBichoMata, copas: copasDaBeira, BICHOS_MATA, sorteia: sorteiaBicho, cavando: tatuCavando, capivaras: { soltar: soltarCapivaras, obj: () => capivaras, descansando: capivarasDescansando, beiras: beirasCapivara, CAPIVARAS }, flamingos: { soltar: soltarFlamingos, obj: () => flamingos, pousos: pousoFlamingos, sumir: sumirFlamingos, FLAMINGOS, avancar: seg => { const t0 = performance.now() / 1000; for (let i = 0; i < Math.round(seg / 0.05); i++) atualizarFlamingos(0.05, t0 + i * 0.05); } }, beijaFlor: { soltar: soltarBeijaFlor, obj: () => beijaFlor, BEIJA_FLOR }, cachoeira: { soltar: soltarVisitaCachoeira, obj: () => visitaCachoeira, beiras: beirasCachoeira, CACHOEIRA, nados, NADO, nadar: A => { const X = A === 'dani' ? AJUDA.dani : AJUDA.hud, c = NADO.chance; X.esperaNado = 0; NADO.chance = 1; const r = nadarAjudante(X, X.p(), 0.016); NADO.chance = c; return r; }, aberta: cachoeiraAberta } }, disco: { circulo: { forcar: () => { discoJogo.forcarCirculo = true; discoJogo.prox = 0; }, fazer: fazerCirculo, lote: loteParaCirculo, grupo: () => grupoCirculo, soltar: soltarGrupoCirculo, CIRCULO }, sinal: { comecar: comecarSinal, obj: () => sinal, tocar: tocarSinal, pode: podeSinal, itens: itensDisco, SINAL }, persegue: () => { discoJogo.forcarPersegue = true; discoJogo.prox = 0; }, faxina: () => { discoJogo.forcarFaxina = true; discoJogo.prox = 0; }, mato: () => matoParaFaxina(), passar: () => { discoJogo.prox = 0; }, abduzir: () => { discoJogo.forcarAbducao = true; discoJogo.prox = 0; }, puxar: () => { discoJogo.forcarPuxar = true; discoJogo.prox = 0; }, puxao: () => puxao, obj: () => discoJogo, abducao: () => abducao, presente: { soltar: presenteEt, obj: () => caixaEt, abrir: abrirCaixaEt }, visita: { forcar: () => { discoJogo.forcarVisita = true; discoJogo.prox = 0; }, obj: () => etVisita, itens: itensEt, trocar: trocarEt, pedido: pedidoEt, temDisco: temDiscoJardim, VISITA_ET } }, mataProdutos: { preco, aceitaDe, presenteMilton, gerarPedido, travaReceita, itensFabrica, abrirBeto, simularFabricas }, guardiao: { criar: criarOcorrencia, enfileirar, fila: () => fila, checar, obj: () => ocorrencia, saude: saudeMata, estado: estadoMata, prox: v => { proxOcorrencia = v; } }, trilha: { chamar: chamarVisitantes, grupo: () => grupoTrilha, construir: construirMirante, mini: () => miniMirante, nanos: () => nanoHostel }, Musica, relogio: { get: () => S.relogio, set: x => { S.relogio = x; }, periodo, LUZ }, minutosDeRacao, PACOTES_RACAO, hud, TEMAS, VINHETAS, econ: { mesada: () => ({ hud: precoHud(), dani: precoDani() }), gerarPedido, PRODUTOS, vender, ofertaDoDia, valorVenda, cheiosDe, demandaVisita, FREGUESIA,
