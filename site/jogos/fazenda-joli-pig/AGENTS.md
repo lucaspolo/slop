@@ -871,7 +871,7 @@ O Lucas reclamou que os personagens se atravessavam. A rota continua sendo o A* 
 ## Destino dos terrenos de canteiros
 
 - Nível 27 (`DESTINO.niveis`): no menu de um canteiro, "Destinar este terreno" abre a lista das culturas liberadas (`escolherDestino`). O terreno destinado (`S.destinos`: terreno → cultura) passa a ser arado e plantado pelo Hud e pelo Dani quando estão ajudando (`alvosHud` põe `arar` na grama e `plantar` nos canteiros arados; o 5º item do alvo é a cultura). A semente sai da bolsa; sem ela, o ajudante compra com o dinheiro, como o Ed.
-- Vagas: uma no 27 e mais uma em 29, 33, 35, 37, 39, 41 e 43 (os níveis com pouca coisa; o 31 fica de fora). Sem vaga, o item aparece apagado e o estado do menu diz quais terrenos estão usando as vagas e em que nível chega a próxima.
+- Vagas: uma no 27 e mais uma em 29, 33, 35, 37, 39, 41, 43, 45, 47, 49 e 51 (os níveis com pouca coisa; o 31 fica de fora). As quatro do 45 ao 51 o Lucas pediu quando a fazenda passou a ter 12 terrenos, na mesma progressão de uma a cada dois níveis. Sem vaga, o item aparece apagado e o estado do menu diz quais terrenos estão usando as vagas e em que nível chega a próxima.
 - O terreno destinado tem uma plaquinha numa estaca no canto de fora (`montarDestinos`, `texDestino`): cartão com o desenho da cultura e um selo verde de setas, de "sozinho". O menu do canteiro diz o destino e tem "Trocar o destino" e "Tirar o destino".
 
 ## Ajudantes: Hud e Dani
