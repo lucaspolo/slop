@@ -27203,7 +27203,7 @@ function atualizarCaminhao(dt){
 const tempoDeLeitura = txt => clamp(1.8 + txt.length * 0.065, 3, 5.5);
 function despedirBeto(){
   if (caminhaoE.estado !== 'aqui') return;
-  const txt = variar(dadosVisita().tchau);
+  const txt = tchauDoPneu() || variar(dadosVisita().tchau);
   const dur = tempoDeLeitura(txt);
   caminhaoE.estado = 'despedindo'; caminhaoE.t = dur; hud();
   visita.angAlvo = Math.PI; visita.aceno = dur;
@@ -33716,7 +33716,10 @@ function chamarHud(){
   Som.oinc(); hud(); salvar();
   if (!S.viuExplicacaoHud){ S.viuExplicacaoHud = S.viuCineHud = true; salvar(); setTimeout(() => { if (!algumaJanela()) explicarHud(); }, 1200); }
 }
+// nos testes (__fazenda.momentos.semServico): os ajudantes ficam sem nada para fazer
+let ajudaSemServico = false;
 function alvosHud(A){
+  if (ajudaSemServico) return [];
   // o Hud só de fotógrafo (chamado sem mesada): só as câmeras
   if (A === AJUDA.hud && hudFoto && !hudAtivo()){ const agora = Date.now(); return alvosRecanto(A).filter(([tp, a]) => (ignoradosHud.get(tp + JSON.stringify(a)) || 0) < agora); }
   const out = [];
@@ -34128,8 +34131,10 @@ function rodadaChefsAoAbrir(fora){
 function itensChef(id){
   const A = CHEFS[id], P = A.p(), r = { titulo: A.nome, icone: id, itens: [] }, nomeFabs = l => l.filter(f => estFab(f).feita).map(f => FABRICAS[f].nome.toLowerCase());
   const cuida = `Cuida ${A.id === 'popi' ? 'da padaria e da cozinha de doces (e do fubá do moinho, quando precisa)' : 'da oficina de borracha, da fábrica de barras e da chocolateria'}: faz o que os pedidos pedem, começando pelo pedido com menos coisa faltando, e recolhe o que fica pronto.`;
-  if (!chefLigado(id)) r.estado = `De folga. ${cuida}`;
+  const mt = !A.dormindo && P.g.visible ? textoMomento(A) : '';
+  if (!chefLigado(id)) r.estado = `De folga. ${mt ? mt + ' ' : ''}${cuida}`;
   else if (A.dormindo || !P.g.visible) r.estado = `Dormindo na casa. Volta de manhã. ${cuida}`;
+  else if (mt) r.estado = mt;
   else if (A.faz) r.estado = A.faz.tipo === 'recolher' ? `Recolhendo o que ficou pronto ${artigoPredio(A.faz.fab) === 'a' ? 'na' : 'no'} ${nomePredio(A.faz.fab)}.` : `Levando ${RECEITAS[A.faz.r].nome.toLowerCase()} para ${artigoPredio(A.faz.fab)} ${nomePredio(A.faz.fab)}.`;
   else if (A.falta && PRODUTOS[A.falta]) r.estado = `Esperando ${PRODUTOS[A.falta].nome.toLowerCase()} chegar no celeiro para o pedido.`;
   else r.estado = 'Tudo em dia: nenhum pedido precisa das fábricas dele agora.'.replace('dele', A.id === 'popi' ? 'dela' : 'dele');
@@ -34137,7 +34142,7 @@ function itensChef(id){
     const prox = planoChefs().acoes.filter(a => a.chef === id).slice(0, 3).map(a => RECEITAS[a.r].nome.toLowerCase());
     if (prox.length) r.estado += ` Na fila ${A.id === 'popi' ? 'dela' : 'dele'}: ${prox.join(', ')}.`;
   }
-  if (S.balcoes && S.balcoes[id] && !A.faz && P.g.visible && chefLigado(id)) r.estado += ` Quando não tem nada para fazer, ${A.id === 'popi' ? 'ela' : 'ele'} espera sentad${A.art} no balcãozinho, na sombra e longe da chuva.`;
+  if (S.balcoes && S.balcoes[id] && !A.faz && !mt && P.g.visible && chefLigado(id)) r.estado += ` Quando não tem nada para fazer, ${A.id === 'popi' ? 'ela' : 'ele'} espera sentad${A.art} no balcãozinho, na sombra e longe da chuva.`;
   r.classe = chefLigado(id) ? 'bom' : '';
   r.itens.push(chefLigado(id)
     ? { rotulo: `Deixar ${A.art} ${A.nome} de folga`, sub: 'para de cuidar das fábricas até você chamar de novo', icone: id, leve: true, fn: () => { (S.chefsDesligados = S.chefsDesligados || {})[id] = true; salvar(); hud(); } }
@@ -34199,7 +34204,7 @@ const FALAS_PNEU_OBRIGADO = ['Valeu, Popo! Que rapidez!', 'Obrigado, Popo! Você
 // uma conversa e outra (s); prosa: entre uma prosa e outra (s); prosaPerto: a distância da câmera ao balcão; pneu: a chance
 // de furar quando a visita chega; pneuDur: quanto o Popo leva trocando; pneuMax: depois disso o pneu fica pronto sozinho
 const MOMENTOS_POPO = { manha: 45, casal: 0.6, falaCasal: [6, 10], prosa: [60, 140], prosaPerto: 10, pneu: 0.3, pneuDur: 4.5, pneuMax: 60 };
-let casal = null, casalDia = -1, prosa = null, prosaProx = rnd(30, 60), pneu = null;
+let casal = null, casalDia = -1, prosa = null, prosaProx = rnd(30, 60), pneu = null, pneuObrigado = null;
 // o lugar de quem visita um balcão: do lado dele, fora do toldo, olhando para quem está sentado
 function ladoDoBalcao(id){
   const b = S.balcoes && S.balcoes[id]; if (!b) return null;
@@ -34245,6 +34250,16 @@ function fimMomento(A){
   const m = A.momento; A.momento = null;
   if (m === 'casal') casal = null;
   if (m === 'pneu') consertarPneu(true);
+}
+// o que o menu dele diz enquanto está num momento (ou recebendo visita no balcão)
+const NOMES_PROSA = { beto: 'o Beto', jaca: 'o Jaca', pelucio: 'o Pelúcio', hud: 'o Hud', dani: 'o Dani' };
+function textoMomento(A){
+  const ela = A.id === 'popi';
+  if (A.momento === 'pneu') return 'Trocando o pneu furado do caminhão de quem veio de visita.';
+  if (A.momento === 'kevin') return 'Correndo atrás do Kevin, que pegou um bombom do balcão.';
+  if (casal && casal.fase !== 'casa') return ela ? (casal.fase === 'vai' ? 'Esperando o Popo para ver o pôr do sol juntos.' : 'Vendo o pôr do sol com o Popo, no balcãozinho.') : casal.fase === 'vai' ? 'Indo ver o pôr do sol com a Popi, no balcãozinho dela.' : 'Vendo o pôr do sol com a Popi, no balcãozinho dela.';
+  if (prosa && prosa.id === A.id && prosa.fase !== 'vai') return `${prosa.fase === 'vem' ? 'Esperando' : 'Proseando com'} ${NOMES_PROSA[prosa.quem]}${prosa.fase === 'vem' ? ', que vem tomar um café' : ''} no balcãozinho.`;
+  return '';
 }
 // ----- o café da manhã
 const cafeManhaPendente = () => moraPopo() && moradoresMontados && S.cafeManha !== diaAtual() && periodo().id === 'dia' && (S.relogio || 0) < 0.3 && !horaDeDormir() && !motoAndando
@@ -34420,11 +34435,20 @@ function consertarPneu(rapido){
   for (let i = 0; i < 10; i++) particula(N.roda[0] + rnd(-0.15, 0.15), 0.2, N.roda[1] - 0.3, [0xffffff, 0xffe066][i % 2], 0.7);
   const f = variar(FALAS_POPO_PNEU_PRONTO); falar(P, f, tempoDeLeitura(f)); P.aceno = 1.5;
   // quem veio agradece, se ainda está por aqui
-  const v = visita;
-  depoisDaFala(P, () => { if (v && v.g.visible && caminhaoE.estado === 'aqui' && !algumaJanela()){ const r = variar(FALAS_PNEU_OBRIGADO); falar(v, r, tempoDeLeitura(r)); v.aceno = 1.5; } });
+  // quem veio agradece: na hora, se a janela de venda está fechada; senão, quando ela fechar ou na despedida (pneuObrigado)
+  pneuObrigado = visita;
   // volta para o balcão pela traseira do caminhão e pela porteira (atualizarChef leva até o banquinho)
   P.ir([...N.volta.slice().reverse(), [PARADA, Z_CERCA - 0.6]], null);
 }
+function agradecerPneu(){
+  const v = pneuObrigado;
+  if (visita !== v || (caminhaoE.estado !== 'aqui' && caminhaoE.estado !== 'descendo' && caminhaoE.estado !== 'furou')){ pneuObrigado = null; return; }
+  if (caminhaoE.estado !== 'aqui' || algumaJanela() || cine || !v.g.visible || FALAS.some(f => f.quem === popoAPe || f.quem === v)) return;
+  pneuObrigado = null;
+  const r = variar(FALAS_PNEU_OBRIGADO); falar(v, r, tempoDeLeitura(r)); v.aceno = 1.5;
+}
+// na despedida, com o agradecimento ainda guardado, ele vira o tchau
+function tchauDoPneu(){ if (!pneuObrigado || pneuObrigado !== visita) return null; pneuObrigado = null; return variar(FALAS_PNEU_OBRIGADO); }
 // ----- o guarda-chuva: na chuva, quem anda abre o dele (o Popo também parado com a Popi; indo dormir juntos, só o dele)
 function guardaChuvaChefs(){
   for (const id in CHEFS){
@@ -34438,6 +34462,7 @@ function guardaChuvaChefs(){
 }
 // tudo junto, a cada quadro (de atualizarChefs)
 function atualizarMomentosPopo(dt){
+  if (pneuObrigado) agradecerPneu();
   if (cafeManhaPendente() && Number.isFinite(proxCafezinho) && proxCafezinho > Date.now() + MOMENTOS_POPO.manha * 1000) proxCafezinho = Date.now() + MOMENTOS_POPO.manha * 1000;
   if (pneu) passoPneu(dt);
   if (!cine){ atualizarCasal(dt); atualizarProsas(dt); }
@@ -38129,7 +38154,7 @@ async function iniciar(){
   requestAnimationFrame(quadro);
   // num jogo novo a cena inicial começa sozinha e a ajuda de começo abre no fim dela
   if (!novo && fora > 60) setTimeout(() => aviso('A fazenda continuou crescendo enquanto você estava fora!'), 400);
-  window.__fazenda = { mapaDebug: { tipo, andavel, W, H, ZONAS }, momentos: { MOMENTOS_POPO, casal: () => casal, prosa: () => prosa, pneu: () => pneu, forcarPneu: () => { pneuForca = true; }, manha: () => { cafeForca = { manha: true }; proxCafezinho = 0; }, pendente: () => cafeManhaPendente(), prosaJa: () => { prosaProx = 0; }, casalDeNovo: () => { casalDia = -1; }, lado: ladoDoBalcao, frente: frenteDoBalcao, entrada: entradaProsa, ajudaProsa: () => { for (const A of [AJUDA.hud, AJUDA.dani]) A.prosaProx = 0; } }, desvio: { DESVIO, andarilhos: () => ANDARILHOS.antes, ani: () => ANI, noPasto, pastoDe, galos: () => GALOS, virar: virarQuadroAndarilhos }, chefs: { CHEFS, estFab, plano: n => planoChefs(n), montar: montarMoradores, rodada: f => rodadaChefsAoAbrir(f), vagas: vagasLivres, moto: () => motoAndando, dormir: horaDeDormir, cine: id => iniciarCine(id), itens: itensChef }, feira: ganchoFeira(), resgate: ganchoResgate(), planeta: { PLANETA, viagem: () => viagem, obj: () => S.planeta, vis: () => PLANETA_VIS, foguete: () => FOG_VIS, feira: () => abrirFeiraPlaneta(cine), trocar: trocarNoPlaneta, motivo: motivoViagem }, bloco: { BLOCO, estado: () => bloco, sair: sairBloco, entrar: entrarNoBloco, acabar: acabarBloco, motivo: motivoBloco }, engenho: { CANAVIAL, vis: () => CANAVIAL_VIS, colher: colherCanavial, estagio: estagioCanavial }, pier: { PIER, PEIXES, obj: () => S.peixes, vis: () => PIER_VIS, racao: jogarRacaoPeixes, lixo: tirarLixoLago, caderno: abrirCadernoPeixes }, aniversario: { ANIV, obj: () => S.aniversario, vis: () => anivVis, montar: montarAniversario, desmontar: desmontarAniversario, parabens: comecarParabens, conferir: conferirAniversario, agendar: agendarAniversario }, trem: { TREM, TRILHO, vis: () => TREM_VIS, passear: passearDeTrem, grupo: novoGrupoTrem, partir: partirTrem, parada: PARADA_TREM }, pipas: { PIPAS, obj: () => festaPipas, jogo: () => jogoPipa, montar: montarPipas, desmontar: desmontarPipas, jogar: comecarJogoPipa, toque: toquePipa, motivo: motivoPipas }, estufa: { ESTUFA, obj: () => estufa(), plantar: plantarEstufa, colher: colherEstufa, vis: () => ESTUFA_VIS, posVaso: posVasoEstufa }, luciaArte: { artes: ARTES_LUCIA, estado: () => arteLucia, ed: () => ed, forcar: (id, extra) => { if (arteLucia) encerrarArteLucia(); const l = ARTES_LUCIA[id].pode(); return l ? !!iniciarArteLucia(id, Object.assign(l, extra)) : false; } }, nanoArt: { rig: nanoRig, pose: poseNano, cena: () => scene, artes: ARTES_NANO, forcar: (id, extra) => { if (arteNano) encerrarArteNano(); const l = ARTES_NANO[id].pode(); return l ? !!iniciarArteNano(id, Object.assign(l, extra)) : false; }, estado: () => arteNano && { id: arteNano.id, fase: arteNano.fase, t: arteNano.t, x: arteNano.x, z: arteNano.z, nanos: arteNano.nanos.map(n => n.g.getWorldPosition(new THREE.Vector3()).toArray()) }, encerrar: () => encerrarArteNano(), prox: () => arteNanoProx, chapeu: () => chapeuFora, visita: { chamar: () => chamarBeto(), despedir: () => despedirBeto(), estado: () => caminhaoE.estado, caminhao: () => caminhao } }, flores: { rendColmeia, floresDaColmeia, floresComAbelha, itensColmeia, ABELHAS, COLMEIA_SLOTS, FLOR_COLMEIA, itensEnfeite }, reservaPedidos, separadoPedidos, aCaminhoDasFabricas, receitaQueFaz, estFab, RECEITAS, lucia: { visita: visitaDaLucia, obj: () => lucia, pegar: pegarAluguel, achado: sortearAchado, ACHADOS_LUCIA }, musica: { TEMAS, VINHETAS, Musica }, itensDoAlvo: itensDoAlvoBase, canto: { arrendar: arrendarCanto, itens: itensCanto, tirar: executarTirarCerca }, cercados: { comprar: comprarCercado, itens: itensCercadoLote, em: cercadoEm, pasto: PASTO_CERCADO, tipo: (x, z) => tipo(x, z), andavel: (x, z) => andavel(x, z), rota: (a, b, c, d) => rota(a, b, c, d), animais: () => ANI.map(a => ({ tipo: a.d.tipo, c: a.d.c || 0, x: a.pos.x, z: a.pos.y })), comprarAnimal: (tp, c) => comprarAnimal(tp, c), max: tp => maxAnimais(tp), cap: (tp, c) => capCercado(tp, c), comprarPomar: b => comprarPomarLote(b), pomarLote: b => itensPomarLote(b), placas: () => Object.keys(PLACA_CERCADO), beirada: (x, z) => ladrilhoDeBeirada(x, z), livre: (x, z) => livreParaEnfeite(x, z), galos: () => GALOS },
+  window.__fazenda = { mapaDebug: { tipo, andavel, W, H, ZONAS }, momentos: { MOMENTOS_POPO, casal: () => casal, prosa: () => prosa, pneu: () => pneu, forcarPneu: () => { pneuForca = true; }, manha: () => { cafeForca = { manha: true }; proxCafezinho = 0; }, pendente: () => cafeManhaPendente(), prosaJa: () => { prosaProx = 0; }, casalDeNovo: () => { casalDia = -1; }, lado: ladoDoBalcao, frente: frenteDoBalcao, entrada: entradaProsa, ajudaProsa: () => { for (const A of [AJUDA.hud, AJUDA.dani]) A.prosaProx = 0; }, alvosAjuda: q => alvosHud(AJUDA[q]).slice(0, 6).map(a => a[0] + ' ' + a[2] + ',' + a[3]), semServico: v => { ajudaSemServico = !!v; } }, desvio: { DESVIO, andarilhos: () => ANDARILHOS.antes, ani: () => ANI, noPasto, pastoDe, galos: () => GALOS, virar: virarQuadroAndarilhos }, chefs: { CHEFS, estFab, plano: n => planoChefs(n), montar: montarMoradores, rodada: f => rodadaChefsAoAbrir(f), vagas: vagasLivres, moto: () => motoAndando, dormir: horaDeDormir, cine: id => iniciarCine(id), itens: itensChef }, feira: ganchoFeira(), resgate: ganchoResgate(), planeta: { PLANETA, viagem: () => viagem, obj: () => S.planeta, vis: () => PLANETA_VIS, foguete: () => FOG_VIS, feira: () => abrirFeiraPlaneta(cine), trocar: trocarNoPlaneta, motivo: motivoViagem }, bloco: { BLOCO, estado: () => bloco, sair: sairBloco, entrar: entrarNoBloco, acabar: acabarBloco, motivo: motivoBloco }, engenho: { CANAVIAL, vis: () => CANAVIAL_VIS, colher: colherCanavial, estagio: estagioCanavial }, pier: { PIER, PEIXES, obj: () => S.peixes, vis: () => PIER_VIS, racao: jogarRacaoPeixes, lixo: tirarLixoLago, caderno: abrirCadernoPeixes }, aniversario: { ANIV, obj: () => S.aniversario, vis: () => anivVis, montar: montarAniversario, desmontar: desmontarAniversario, parabens: comecarParabens, conferir: conferirAniversario, agendar: agendarAniversario }, trem: { TREM, TRILHO, vis: () => TREM_VIS, passear: passearDeTrem, grupo: novoGrupoTrem, partir: partirTrem, parada: PARADA_TREM }, pipas: { PIPAS, obj: () => festaPipas, jogo: () => jogoPipa, montar: montarPipas, desmontar: desmontarPipas, jogar: comecarJogoPipa, toque: toquePipa, motivo: motivoPipas }, estufa: { ESTUFA, obj: () => estufa(), plantar: plantarEstufa, colher: colherEstufa, vis: () => ESTUFA_VIS, posVaso: posVasoEstufa }, luciaArte: { artes: ARTES_LUCIA, estado: () => arteLucia, ed: () => ed, forcar: (id, extra) => { if (arteLucia) encerrarArteLucia(); const l = ARTES_LUCIA[id].pode(); return l ? !!iniciarArteLucia(id, Object.assign(l, extra)) : false; } }, nanoArt: { rig: nanoRig, pose: poseNano, cena: () => scene, artes: ARTES_NANO, forcar: (id, extra) => { if (arteNano) encerrarArteNano(); const l = ARTES_NANO[id].pode(); return l ? !!iniciarArteNano(id, Object.assign(l, extra)) : false; }, estado: () => arteNano && { id: arteNano.id, fase: arteNano.fase, t: arteNano.t, x: arteNano.x, z: arteNano.z, nanos: arteNano.nanos.map(n => n.g.getWorldPosition(new THREE.Vector3()).toArray()) }, encerrar: () => encerrarArteNano(), prox: () => arteNanoProx, chapeu: () => chapeuFora, visita: { chamar: () => chamarBeto(), despedir: () => despedirBeto(), estado: () => caminhaoE.estado, caminhao: () => caminhao } }, flores: { rendColmeia, floresDaColmeia, floresComAbelha, itensColmeia, ABELHAS, COLMEIA_SLOTS, FLOR_COLMEIA, itensEnfeite }, reservaPedidos, separadoPedidos, aCaminhoDasFabricas, receitaQueFaz, estFab, RECEITAS, lucia: { visita: visitaDaLucia, obj: () => lucia, pegar: pegarAluguel, achado: sortearAchado, ACHADOS_LUCIA }, musica: { TEMAS, VINHETAS, Musica }, itensDoAlvo: itensDoAlvoBase, canto: { arrendar: arrendarCanto, itens: itensCanto, tirar: executarTirarCerca }, cercados: { comprar: comprarCercado, itens: itensCercadoLote, em: cercadoEm, pasto: PASTO_CERCADO, tipo: (x, z) => tipo(x, z), andavel: (x, z) => andavel(x, z), rota: (a, b, c, d) => rota(a, b, c, d), animais: () => ANI.map(a => ({ tipo: a.d.tipo, c: a.d.c || 0, x: a.pos.x, z: a.pos.y })), comprarAnimal: (tp, c) => comprarAnimal(tp, c), max: tp => maxAnimais(tp), cap: (tp, c) => capCercado(tp, c), comprarPomar: b => comprarPomarLote(b), pomarLote: b => itensPomarLote(b), placas: () => Object.keys(PLACA_CERCADO), beirada: (x, z) => ladrilhoDeBeirada(x, z), livre: (x, z) => livreParaEnfeite(x, z), galos: () => GALOS },
     galo: { obj: id => GALOS[id], passo: (G, t) => atualizarGalo(G, 0, t || 0), cantar: (id, f) => galoCantar(GALOS[id], f), alarme: m => galoAlarme(m), fugir: id => fugirGalo(id ? GALOS[id] : null), tocar: id => tocarGalo(id), forcarCiume: () => { forcarCiume = true; }, forcarPintinho: () => { forcarPintinho = true; }, proxFujao: v => { proxFujao = v; }, lugar: id => lugarDoEdNoGalo(GALOS[id]), simular: () => simularAnimais(), bicho: id => ANI.find(a => a.d.id === id), PINTINHO, GALO_JOGO, ed: () => ed, luma: () => luma }, objetivos: objetivosPorNivel, matagal: MATAGAL, transito: { soltar: soltarVeiculo, obj: () => carroRua, lista: () => TRAFEGO, espera: () => transitoEspera, saudacao: saudacaoDoEd }, redemoinho: { iniciar: iniciarRedemoinho, obj: () => rd, saci: () => saci, mesh: () => rdMesh, espera: () => rdEspera }, abrirCreditos, nano: () => nanoHostel, mataCine: () => mataCine, bichosNovos: { BICHOS_NOVOS, soltar: soltarBichoNovo, obj: () => bichoNovo, sumir: sumirBichoNovo, prox: () => proxBichoNovo, beiras: beirasLago, arvores: arvoresPomarNaTela, colmeias: colmeiasNaTela, sorteia: sorteiaNovo,
       lugares: () => { const zs = Object.keys(LAGO).map(Number), zl = zs[zs.length >> 1]; return { orla: [Math.min(COL_CURVA - 8, 20), Z_MATA - 1.5], lago: [(LAGO[zl][0] + LAGO[zl][1]) / 2, zl], pomar: POMAR_SLOTS[0], galinheiro: POUSO_GALO.galinheiro.fora, cachoeira: VISITA_CACHOEIRA.centro, colmeia: COLMEIA_SLOTS[(S.colmeias || []).findIndex(Boolean)] || COLMEIA_SLOTS[0] }; } },
     bichosMata: { soltar: soltarBichoMata, obj: () => bichoMata, prox: () => proxBichoMata, copas: copasDaBeira, BICHOS_MATA, sorteia: sorteiaBicho, cavando: tatuCavando, capivaras: { soltar: soltarCapivaras, obj: () => capivaras, descansando: capivarasDescansando, beiras: beirasCapivara, CAPIVARAS }, flamingos: { soltar: soltarFlamingos, obj: () => flamingos, pousos: pousoFlamingos, sumir: sumirFlamingos, FLAMINGOS, avancar: seg => { const t0 = performance.now() / 1000; for (let i = 0; i < Math.round(seg / 0.05); i++) atualizarFlamingos(0.05, t0 + i * 0.05); } }, beijaFlor: { soltar: soltarBeijaFlor, obj: () => beijaFlor, BEIJA_FLOR }, cachoeira: { soltar: soltarVisitaCachoeira, obj: () => visitaCachoeira, beiras: beirasCachoeira, CACHOEIRA, nados, NADO, nadar: A => { const X = A === 'dani' ? AJUDA.dani : AJUDA.hud, c = NADO.chance; X.esperaNado = 0; NADO.chance = 1; const r = nadarAjudante(X, X.p(), 0.016); NADO.chance = c; return r; }, aberta: cachoeiraAberta } }, disco: { circulo: { forcar: () => { discoJogo.forcarCirculo = true; discoJogo.prox = 0; }, fazer: fazerCirculo, lote: loteParaCirculo, grupo: () => grupoCirculo, soltar: soltarGrupoCirculo, CIRCULO }, sinal: { comecar: comecarSinal, obj: () => sinal, tocar: tocarSinal, pode: podeSinal, itens: itensDisco, SINAL }, persegue: () => { discoJogo.forcarPersegue = true; discoJogo.prox = 0; }, faxina: () => { discoJogo.forcarFaxina = true; discoJogo.prox = 0; }, mato: () => matoParaFaxina(), passar: () => { discoJogo.prox = 0; }, abduzir: () => { discoJogo.forcarAbducao = true; discoJogo.prox = 0; }, puxar: () => { discoJogo.forcarPuxar = true; discoJogo.prox = 0; }, puxao: () => puxao, obj: () => discoJogo, abducao: () => abducao, presente: { soltar: presenteEt, obj: () => caixaEt, abrir: abrirCaixaEt }, visita: { forcar: () => { discoJogo.forcarVisita = true; discoJogo.prox = 0; }, obj: () => etVisita, itens: itensEt, trocar: trocarEt, pedido: pedidoEt, temDisco: temDiscoJardim, VISITA_ET } }, mataProdutos: { preco, aceitaDe, presenteMilton, gerarPedido, travaReceita, itensFabrica, abrirBeto, simularFabricas }, guardiao: { criar: criarOcorrencia, enfileirar, fila: () => fila, checar, obj: () => ocorrencia, saude: saudeMata, estado: estadoMata, prox: v => { proxOcorrencia = v; } }, trilha: { chamar: chamarVisitantes, grupo: () => grupoTrilha, construir: construirMirante, mini: () => miniMirante, nanos: () => nanoHostel }, Musica, relogio: { get: () => S.relogio, set: x => { S.relogio = x; }, periodo, LUZ }, minutosDeRacao, PACOTES_RACAO, hud, TEMAS, VINHETAS, econ: { mesada: () => ({ hud: precoHud(), dani: precoDani() }), gerarPedido, PRODUTOS, vender, ofertaDoDia, valorVenda, cheiosDe, demandaVisita, FREGUESIA,
