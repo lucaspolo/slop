@@ -692,7 +692,7 @@ O Lucas pediu otimizações sem mexer na imagem nem no jogo. O que foi medido e 
 
 - O Lucas pediu (nível 76, nos lugares que ele marcou no mapa dos níveis 62 a 80): uma fábrica (`FABRICAS.engenho`, R$ 320 mil, 3 x 2 ladrilhos em x 65 a 67, z 27 e 28; reformas de R$ 200, 260 e 380 mil) que faz rapadura (6 canas), melado (5 canas e 1 mel), açúcar mascavo (8 canas) e pé de moleque (1 rapadura e 6 amendoins). Desenho (`vEngenho`): casa caiada de vigas aparentes, telhado de telha, a porta grande, a chaminé de tijolo, a roda da moenda do lado e feixes de cana na frente.
 - O canavial (`CANAVIAL`, x 69 a 72, z 30 a 33) vem com o engenho: construído, a área vira plantação (`aplicarCanavial`, os ladrilhos ficam como as colmeias, sem passagem nem enfeite; o enfeite que estava lá volta para a loja). A cana cresce sozinha em `CANAVIAL.tempo` e rebrota depois de colhida (`S.canavial.fim`, `estagioCanavial`, `vCanavial` nos quatro estágios). O menu do engenho ganha "Colher a cana" (`itensCanavial`; tocar no canavial abre o mesmo menu): o Ed colhe `CANAVIAL.rend` feixes. A cana só entra nos pedidos com o engenho pronto.
-- O Sr. Mofi fica na porta do engenho e puxa conversa de vez em quando (`FALAS_MOFI_ENGENHO`).
+- O Sr. Mofi fica na porta do engenho, no ladrilho entre ela e a cerca do galinheiro dos patos (`CANAVIAL.mofi`, x 65), e puxa conversa de vez em quando (`FALAS_MOFI_ENGENHO`). ⚠️ A cerca dos patos ocupa a coluna x 64: em x 64,6 ele ficava em cima dela, parecendo dentro do cercado (o Lucas notou).
 - Para testar: `__fazenda.engenho` (`colher`, `estagio`, `vis`, `CANAVIAL`).
 
 ## Estufa do Maurinho
