@@ -70,7 +70,7 @@ Alguns projetos nasceram como artefato no claude.ai e vieram para cá como pági
 
 ### Fazenda Joli Pig
 
-O jogo mudou para repositório próprio (`lucaspolo/fazenda-joli-pig`, em `~/projects/fazenda-joli-pig`), com build, testes e CI, e é publicado em https://lucaspolo.github.io/fazenda-joli-pig/. Os cards da página inicial e da página de jogos apontam para lá. ⚠️ A cópia em `site/jogos/fazenda-joli-pig/` continua no ar e fica intocada (o Lucas pediu): não recebe novidades, e mudança no jogo vai para o repositório novo. Quem joga aqui leva a fazenda para lá pelo arquivo (Ajustes → Levar a fazenda).
+O jogo mudou para repositório próprio (`lucaspolo/fazenda-joli-pig`, em `~/projects/fazenda-joli-pig`), com build, testes e CI, e é publicado em https://fazendinha.lucaspolo.dev/ (domínio próprio desde 30/11/2026; o endereço antigo do GitHub Pages redireciona para lá). Os cards da página inicial e da página de jogos apontam para lá. ⚠️ A cópia em `site/jogos/fazenda-joli-pig/` continua no ar e fica intocada (o Lucas pediu): não recebe novidades, e mudança no jogo vai para o repositório novo. Quem joga aqui leva a fazenda para lá pelo arquivo (Ajustes → Levar a fazenda).
 
 As decisões e regras do jogo até a mudança ficaram em `site/jogos/fazenda-joli-pig/AGENTS.md`; as de agora estão no repositório novo.
 
