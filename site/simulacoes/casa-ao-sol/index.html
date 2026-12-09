@@ -6,10 +6,14 @@
 <title>Casa ao Sol · slop</title>
 <meta name="description" content="Desenhe a planta de uma casa com o mouse, com paredes, janelas, portas, beirais e árvores, veja por onde o sol entra em cada hora do dia e em cada época do ano e meça a luz natural, em lux, em qualquer ponto.">
 <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=IBM+Plex+Mono:wght@400;600&display=swap">
 <style>
+/* As fontes vêm declaradas aqui, sem a folha de estilo do Google: a página aparece sem esperar por ela.
+   A Manrope é um arquivo só, variável, com os três pesos da página */
+@font-face { font-family: 'Manrope'; font-weight: 500; font-display: swap; src: url(https://cdn.jsdelivr.net/npm/@fontsource-variable/manrope@5.2.8/files/manrope-latin-wght-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Manrope'; font-weight: 700; font-display: swap; src: url(https://cdn.jsdelivr.net/npm/@fontsource-variable/manrope@5.2.8/files/manrope-latin-wght-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Manrope'; font-weight: 800; font-display: swap; src: url(https://cdn.jsdelivr.net/npm/@fontsource-variable/manrope@5.2.8/files/manrope-latin-wght-normal.woff2) format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url(https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-mono@5.2.7/files/ibm-plex-mono-latin-400-normal.woff2) format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 600; font-display: swap; src: url(https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-mono@5.2.7/files/ibm-plex-mono-latin-600-normal.woff2) format('woff2'); }
 /* Layout: cena em tela cheia; ferramentas no canto esquerdo, vista e painel à direita, relógio do sol embaixo */
 :root {
   color-scheme: light;
@@ -280,7 +284,7 @@ details.tabela th:first-child, details.tabela td:first-child { text-align: left;
     <button type="button" class="ferr" data-ferr="medidor" title="Medidor de luz (M)"><svg viewBox="0 0 24 24"><path d="M4 17a8 8 0 0116 0"/><path d="M12 17l4-5"/><path d="M3 20h18"/></svg>Medidor<kbd>M</kbd></button>
     <button type="button" class="ferr" data-ferr="regua" title="Régua: medida livre na planta (D)"><svg viewBox="0 0 24 24"><path d="M3 16.5L16.5 3l4.5 4.5L7.5 21z"/><path d="M7.5 13l2 2M10.5 10l2 2M13.5 7l2 2"/></svg>Régua<kbd>D</kbd></button>
   </div>
-  <p class="dica" id="dica"></p>
+  <p class="dica" id="dica">Carregando a casa…</p>
 </header>
 
 <div class="vista painel" role="toolbar" aria-label="Vista">
@@ -435,8 +439,9 @@ const CasaSim = (function () {
   function mul(a, k) { return [a[0] * k, a[1] * k]; }
   function dot(a, b) { return a[0] * b[0] + a[1] * b[1]; }
   function cross(a, b) { return a[0] * b[1] - a[1] * b[0]; }
-  function comp(a) { return Math.hypot(a[0], a[1]); }
-  function dist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1]); }
+  // com sqrt e não com Math.hypot, que no V8 é bem mais lento e pesava em normalizar e na grade do mapa
+  function comp(a) { return Math.sqrt(a[0] * a[0] + a[1] * a[1]); }
+  function dist(a, b) { const x = a[0] - b[0], y = a[1] - b[1]; return Math.sqrt(x * x + y * y); }
   function iguais(a, b, tol) { return dist(a, b) <= (tol == null ? TOL_NO : tol); }
   function arred(x, passo) { return Math.round(x / passo) * passo; }
   function mm(x) { const r = Math.round(x * 1000) / 1000; return r === 0 ? 0 : r; }
@@ -449,6 +454,13 @@ const CasaSim = (function () {
     const t = dot(sub(p, a), ab) / L2, tc = Math.max(0, Math.min(1, t));
     const q = add(a, mul(ab, tc));
     return { t, tc, ponto: q, dist: dist(p, q) };
+  }
+
+  // só a distância de p ao segmento ab, sem criar vetores: a grade do mapa pergunta isto para cada ponto e parede
+  function distAoTrecho(p, a, b) {
+    const ux = b[0] - a[0], uy = b[1] - a[1], px = p[0] - a[0], py = p[1] - a[1], L2 = ux * ux + uy * uy;
+    const t = L2 < 1e-12 ? 0 : Math.max(0, Math.min(1, (px * ux + py * uy) / L2)), x = px - ux * t, y = py - uy * t;
+    return Math.sqrt(x * x + y * y);
   }
 
   // cruzamento de dois segmentos não paralelos; t no primeiro e u no segundo
@@ -493,7 +505,9 @@ const CasaSim = (function () {
 
   // ponto dentro do polígono e fora dos furos
   function dentroComFuros(p, pts, furos) {
-    return dentro(p, pts) && !(furos || []).some((f) => dentro(p, f));
+    if (!dentro(p, pts)) return false;
+    if (furos) for (const f of furos) if (dentro(p, f)) return false;
+    return true;
   }
 
   // um ponto garantidamente dentro do polígono (e fora dos furos), de preferência longe das bordas
@@ -1102,7 +1116,8 @@ const CasaSim = (function () {
     const visitar = (no) => {
       for (const filho of no.Childs()) {
         if (filho.IsHole()) continue;
-        res.push({ contorno: conv(filho.Contour()), furos: filho.Childs().map((f) => conv(f.Contour())) });
+        const contorno = conv(filho.Contour()), xs = contorno.map((p) => p[0]), zs = contorno.map((p) => p[1]);
+        res.push({ contorno, furos: filho.Childs().map((f) => conv(f.Contour())), caixa: [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)] });
         for (const furo of filho.Childs()) visitar(furo);
       }
     };
@@ -1222,13 +1237,20 @@ const CasaSim = (function () {
         const aba = caixaAba(ab, w.esp, lado);
         if (aba) abas.push(aba);
       }
-      return { id: w.id, ax: w.a[0], az: w.a[1], dx, dz, u0: -ext[0], u1: L + ext[1], v0: 0, v1: w.alt, n0: -h, n1: h, vaos, abas };
+      // a caixa que cabe a parede e as suas abas (cu, cn e topo): o traçado descarta por ela o raio que passa longe
+      const u0 = -ext[0], u1 = L + ext[1], ate = (f, k, v) => abas.reduce((t, a) => f(t, a[k]), v);
+      const cu0 = ate(Math.min, 'u0', u0), cu1 = ate(Math.max, 'u1', u1);
+      return {
+        id: w.id, ax: w.a[0], az: w.a[1], dx, dz, u0, u1, v0: 0, v1: w.alt, n0: -h, n1: h, vaos, abas,
+        cu0, cu1, cn0: ate(Math.min, 'n0', -h), cn1: ate(Math.max, 'n1', h), topo: ate(Math.max, 'v1', w.alt),
+      };
     });
     const arvores = m.arvores.map((t) => {
       const f = formaArvore(t);
       return { x: t.pos[0], z: t.pos[1], r: f.copa.r, ky: f.copa.achat, cy: f.copa.y, rt: (f.tronco.r0 + f.tronco.r1) / 2, ht: f.tronco.alt };
     });
-    return { paredes, arvores, teto: cob || null, cobertos: cob ? der.comodos.filter((c) => c.coberto) : [] };
+    const topo = paredes.reduce((t, w) => Math.max(t, w.topo), 0);
+    return { paredes, arvores, topo, teto: cob || null, cobertos: cob ? der.comodos.filter((c) => c.coberto) : [] };
   }
 
   // trecho do raio dentro de uma caixa alinhada aos eixos (u, v, n); o resultado fica em TR
@@ -1260,7 +1282,10 @@ const CasaSim = (function () {
         const t = (teto.H + k * teto.esp - oy) / dy;
         if (t <= EPS || t >= tmax) continue;
         const p = [ox + dx * t, oz + dz * t];
-        for (const pg of teto.poligonos) if (dentroComFuros(p, pg.contorno, pg.furos)) return BARRADO;
+        for (const pg of teto.poligonos) {
+          const c = pg.caixa;
+          if (p[0] >= c[0] && p[0] <= c[1] && p[1] >= c[2] && p[1] <= c[3] && dentroComFuros(p, pg.contorno, pg.furos)) return BARRADO;
+        }
       }
     }
     for (const a of cena.arvores) {
@@ -1287,10 +1312,15 @@ const CasaSim = (function () {
       }
     }
     let T = 1, primeira = null, tPrimeira = Infinity;
+    // o raio que sobe só encontra parede até a altura da mais alta
+    const alcance = dy > 1e-9 ? Math.min(tmax, Math.max(0, (cena.topo - oy) / dy)) : tmax;
     for (const w of cena.paredes) {
       const rx = ox - w.ax, rz = oz - w.az;
-      const ou = rx * w.dx + rz * w.dz, on = rz * w.dx - rx * w.dz;
-      const du = dx * w.dx + dz * w.dz, dn = dz * w.dx - dx * w.dz;
+      // descarte rápido: o trecho do raio fica todo de um lado da caixa da parede
+      const on = rz * w.dx - rx * w.dz, dn = dz * w.dx - dx * w.dz, fn = on + dn * alcance;
+      if ((on > w.cn1 && fn > w.cn1) || (on < w.cn0 && fn < w.cn0)) continue;
+      const ou = rx * w.dx + rz * w.dz, du = dx * w.dx + dz * w.dz, fu = ou + du * alcance;
+      if ((ou > w.cu1 && fu > w.cu1) || (ou < w.cu0 && fu < w.cu0)) continue;
       for (const aba of w.abas) if (naCaixa(ou, oy, on, du, dy, dn, aba, tmax)) return BARRADO;
       if (!naCaixa(ou, oy, on, du, dy, dn, w, tmax)) continue;
       // o raio só atravessa a parede se entra e sai por dentro do mesmo vão
@@ -1392,8 +1422,10 @@ const CasaSim = (function () {
     const p = [med.pos[0], med.alt, med.pos[1]], am = [];
     // numa zona aberta, tampado é o céu que o sensor veria a mais se ela não tivesse laje: o limite da refletida
     const tampado = pc && pc.semLaje ? [] : null;
+    // debaixo da laje de uma zona fechada só há céu pelos vidros dela: não precisa procurar em outro lugar
+    const fechada = pc && pc.emVolta && med.alt < cena.teto.H;
     // céu visto direto, sem vidro no caminho (ao ar livre, num pátio, numa casa sem cobertura)
-    for (const d of HEMI_CEU) {
+    for (const d of fechada ? [] : HEMI_CEU) {
       const r = tracar(cena, p, d);
       if (r.t > 0 && r.primeira === null) { am.push(d[0], d[1], d[2], Math.PI / N_CEU); continue; }
       if (!tampado) continue;
@@ -1403,13 +1435,13 @@ const CasaSim = (function () {
     // céu visto pelos vidros: o pedaço de cada folha que o sensor enxerga é varrido em quadradinhos, e cada
     // direção fica com o primeiro vidro que ela cruza, para não contar duas vezes
     const sub = [0, 0, 0, 0];
-    for (const w of cena.paredes) for (const v of w.vaos) for (const folha of v.tv ? v.folhas : []) {
+    for (const w of fechada ? pc.emVolta : cena.paredes) for (const v of w.vaos) for (const folha of v.tv ? v.folhas : []) {
       const rx = p[0] - w.ax, rz = p[2] - w.az, ou = rx * w.dx + rz * w.dz, on = rz * w.dx - rx * w.dz;
       const rec = recorteDoVidro(w, v, folha, ou, p[1], on);
       if (!rec) continue;
       const [a0, a1, b0, b1] = rec;
       // quanto mais perto o vidro, menores os quadradinhos
-      const perto = Math.hypot(on, Math.max(0, a0 - ou, ou - a1), b0 - p[1]), lado = Math.max(0.03, Math.min(0.25, perto / 6));
+      const perto = Math.hypot(on, Math.max(0, a0 - ou, ou - a1), b0 - p[1]), lado = Math.max(0.03, Math.min(0.25, perto / 8));
       const nu = Math.max(3, Math.min(24, Math.ceil((a1 - a0) / lado))), nv = Math.max(3, Math.min(24, Math.ceil((b1 - b0) / lado)));
       const pu = (a1 - a0) / nu, pv = (b1 - b0) / nv, area = pu * pv;
       // o ponto (u, y) do vidro, valendo a área a: direção e peso vão para saida[k..k+3]; peso 0 se o céu não aparece ali
@@ -1429,19 +1461,29 @@ const CasaSim = (function () {
       for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
         if (amostra(a0 + (i + 0.5) * pu, b0 + (j + 0.5) * pv, area, centros, (i * nv + j) * 4) > 0) algum = true;
       }
-      if (!algum) continue;
-      const passa = (k) => centros[k * 4 + 3] > 0;
+      // Num cômodo fechado, nenhum centro à vista ainda pode ser uma nesga de céu entre o beiral e a verga, e os
+      // cantos a acham. Com céu aberto à vista, o que se vê através de uma casa não faz diferença.
+      if (!algum && !fechada) continue;
+      // os cantos dos quadradinhos; os da beirada ficam um nada para dentro do recorte
+      const cantos = new Float64Array((nu + 1) * (nv + 1) * 4), usos = new Uint8Array((nu + 1) * (nv + 1));
+      const recua = (i, n) => Math.max(0.002, Math.min(n - 0.002, i));
+      for (let i = 0, q = 0; i <= nu; i++) for (let j = 0; j <= nv; j++, q += 4) amostra(a0 + recua(i, nu) * pu, b0 + recua(j, nv) * pv, area, cantos, q);
+      const colado = perto < 2 * Math.max(pu, pv); // vidro tão perto que cinco pontos por quadradinho não bastam
       for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
-        // onde a vista muda (a sombra de um beiral, de uma árvore) e na beirada do recorte, o quadradinho é
-        // refeito em pontos miúdos
-        const k = i * nv + j, eu = passa(k);
-        const borda = i === 0 || j === 0 || i === nu - 1 || j === nv - 1 ||
-          passa(k - 1) !== eu || passa(k + 1) !== eu || passa(k - nv) !== eu || passa(k + nv) !== eu;
-        if (!borda) { if (eu) am.push(centros[k * 4], centros[k * 4 + 1], centros[k * 4 + 2], centros[k * 4 + 3]); continue; }
+        // O quadradinho que aparece inteiro (o centro e os quatro cantos) vale a média deles, com 2/3 no centro e
+        // 1/12 em cada canto, que é exata até o terceiro grau. O que está todo tapado não vale nada. Onde a vista
+        // muda (a sombra de um beiral, de uma árvore), ele é refeito em pontos miúdos.
+        const k = (i * nv + j) * 4, q = i * (nv + 1) + j, quatro = [q, q + 1, q + nv + 1, q + nv + 2];
+        const vistos = quatro.reduce((n, c) => n + (cantos[c * 4 + 3] > 0 ? 1 : 0), centros[k + 3] > 0 ? 1 : 0);
+        if (!colado && vistos % 5 === 0) {
+          if (vistos) { am.push(centros[k], centros[k + 1], centros[k + 2], centros[k + 3] * 2 / 3); for (const c of quatro) usos[c]++; }
+          continue;
+        }
         for (const [a, b] of MIUDOS) {
           if (amostra(a0 + (i + a) * pu, b0 + (j + b) * pv, area / MIUDOS.length, sub, 0) > 0) am.push(sub[0], sub[1], sub[2], sub[3]);
         }
       }
+      usos.forEach((n, c) => { if (n) am.push(cantos[c * 4], cantos[c * 4 + 1], cantos[c * 4 + 2], cantos[c * 4 + 3] * n / 12); });
     }
     return { p, amostras: am, tampado };
   }
@@ -1458,7 +1500,7 @@ const CasaSim = (function () {
     for (const w of m.paredes) { porPontas.set(chave(w.a) + '|' + chave(w.b), w); porPontas.set(chave(w.b) + '|' + chave(w.a), w); }
     const naZona = (p) => membros.some((c) => dentroDoComodo(p, c));
     const amostras = [], pontosSol = [];
-    let areaParedes = 0, refParedes = 0, solo = 0, aberta = false;
+    let areaParedes = 0, refParedes = 0, solo = 0, aberta = false, fresta = false;
     for (const comodo of membros) for (const anel of [comodo.pontos].concat(comodo.furos)) {
       for (let i = 0; i < anel.length; i++) {
         const w = porPontas.get(chave(anel[i]) + '|' + chave(anel[(i + 1) % anel.length]));
@@ -1481,6 +1523,7 @@ const CasaSim = (function () {
           areaParedes += lisa; refParedes += lisa * (1 - (CORES[w.cor] || CORES.branco).abs);
           // parede mais baixa que a laje (um muro debaixo de uma cobertura): a fresta em cima dela é um vão aberto
           const H = cena.teto.H;
+          if (w.alt < H - EPS && !interna) fresta = true;
           if (w.alt < H - 0.05 && !interna) vaos = vaos.concat([{ aberto: true, tv: 1, u0: 0, u1: L, v0: w.alt, v1: H, gv0: w.alt, gv1: H, folhas: [[0, L]] }]);
         }
         for (const v of vaos) {
@@ -1522,6 +1565,12 @@ const CasaSim = (function () {
         }
       }
     }
+    // as paredes com vidro que dá para a zona: as do contorno e as soltas dentro dela. Olha o vidro e não a parede
+    // inteira porque, durante o arrasto, uma parede ainda não partida pode atravessar vários cômodos
+    const temVidroAqui = (w) => w.vaos.some((v) => v.tv && [v.u0, v.pos, v.u1].some((u) => {
+      const x = w.ax + w.dx * u, z = w.az + w.dz * u;
+      return naZona([x - w.dz * 0.001, z + w.dx * 0.001]) || naZona([x + w.dz * 0.001, z - w.dx * 0.001]);
+    }));
     // método do fluxo dividido: a luz que desce bate primeiro no piso e na metade de baixo das paredes,
     // a que sobe do chão lá de fora bate no teto e na metade de cima
     const A = membros.reduce((t, c) => t + c.area, 0);
@@ -1529,6 +1578,8 @@ const CasaSim = (function () {
     const refTeto = membros.reduce((t, c) => t + c.area * (TETOS[c.teto] || TETOS.claro).ref, 0) / A;
     return {
       amostras, pontosSol, solo, membros, refPiso,
+      // só na zona fechada, com as paredes até a laje e sem nenhum vão aberto
+      emVolta: aberta || fresta ? null : cena.paredes.filter(temVidroAqui),
       semLaje: aberta ? Object.assign({}, cena, { teto: cena.teto.semZona(membros[0].zona) }) : null,
       refParede: areaParedes ? refParedes / areaParedes : 0,
       area: 2 * A + areaParedes,
@@ -1740,11 +1791,11 @@ const CasaSim = (function () {
     for (const p of comodo.pontos) { xa = Math.min(xa, p[0]); xb = Math.max(xb, p[0]); za = Math.min(za, p[1]); zb = Math.max(zb, p[1]); }
     const x0 = Math.floor(xa / passo) * passo, z0 = Math.floor(za / passo) * passo;
     const nx = Math.max(1, Math.ceil((xb - x0) / passo - 1e-9)), nz = Math.max(1, Math.ceil((zb - z0) / passo - 1e-9));
-    const pontos = [];
+    const pontos = [], corpo = m.paredes.filter((w) => !ehDivisa(w));
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
       const p = [x0 + (i + 0.5) * passo, z0 + (j + 0.5) * passo];
       if (!dentroDoComodo(p, comodo)) continue;
-      if (m.paredes.some((w) => !ehDivisa(w) && projetar(p, w.a, w.b).dist < w.esp / 2 + 0.02)) continue;
+      if (corpo.some((w) => distAoTrecho(p, w.a, w.b) < w.esp / 2 + 0.02)) continue;
       pontos.push({ i, j, x: p[0], z: p[1], coef: null });
     }
     return { x0, z0, nx, nz, passo, pontos };
@@ -1753,17 +1804,20 @@ const CasaSim = (function () {
   // prepara um ponto do mapa, com a mesma conta de um medidor: quanto de cada pedaço do céu chega nele
   function prepararPonto(cena, ponto, alt, pc) {
     const pm = prepararMedidor(cena, { pos: [ponto.x, ponto.z], alt }, pc);
+    // só os pedaços que chegam: dentro de casa são poucas dezenas dos 432
     const juntar = (am) => {
       const coef = new Float32Array(N_PEDACOS);
       for (let i = 0; i < am.length; i += 4) coef[pedacoDoCeu(am[i], am[i + 1], am[i + 2])] += am[i + 3];
-      return coef;
+      const quais = [], quanto = [];
+      coef.forEach((v, k) => { if (v > 0) { quais.push(k); quanto.push(v); } });
+      return { quais: Uint16Array.from(quais), quanto: Float32Array.from(quanto) };
     };
     ponto.p = pm.p; ponto.coef = juntar(pm.amostras); ponto.tampado = pm.tampado && juntar(pm.tampado);
   }
 
   // luz total num ponto preparado; refletida é a do cômodo (luzRefletida)
   function lerPonto(cena, ponto, ceu, lum, refletida) {
-    const soma = (coef) => { let e = 0; for (let k = 0; k < N_PEDACOS; k++) e += coef[k] * lum[k]; return e; };
+    const soma = ({ quais, quanto }) => { let e = 0; for (let k = 0; k < quais.length; k++) e += quanto[k] * lum[quais[k]]; return e; };
     let e = soma(ponto.coef) + limitarRefletida(refletida, ponto.tampado && soma(ponto.tampado));
     if (ceu.normal > 0 && ceu.sol[1] > 0) e += ceu.normal * ceu.sol[1] * tracar(cena, ponto.p, ceu.sol).t;
     return e;
@@ -1790,6 +1844,7 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
+  $('dica').textContent = '';   // sai o "Carregando a casa…", mesmo se algo abaixo falhar
   if (!window.THREE || !THREE.OrbitControls || !window.ClipperLib) { $('erro').hidden = false; return; }
 
   const S = CasaSim;
@@ -1885,10 +1940,21 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
 
   // ---------- Cena ----------
   const canvas = $('cena');
+  // contas do MeshStandardMaterial (r147) que aqui dão sempre zero, tiradas do sombreador: a cena não tem sonda de
+  // luz nem mapa de ambiente, e a sombra não muda uma face de costas para o sol nem nada com o sol apagado.
+  // Trecho que não for achado (outra versão do three.js) fica como era
+  const GLSL = THREE.ShaderChunk;
+  GLSL.lights_fragment_begin = GLSL.lights_fragment_begin
+    .replace('irradiance += getLightProbeIrradiance( lightProbe, geometry.normal );', '')
+    .replace('all( bvec2( directLight.visible, receiveShadow ) ) ? getShadow( directionalShadowMap',
+      'receiveShadow && directLight.color.r * dot( geometry.normal, directLight.direction ) > 0.0 ? getShadow( directionalShadowMap');
+  GLSL.lights_fragment_end = GLSL.lights_fragment_end.replace(/#if defined\( RE_IndirectSpecular \)[^]*?#endif/, '');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // o mapa de sombras só é refeito quando o sol ou a casa mudam (atualizarSol pede), não quando a câmera anda
+  renderer.shadowMap.autoUpdate = false;
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   const cena = new THREE.Scene();
@@ -1936,7 +2002,9 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
     ].join('\n'),
   });
   const ceu = new THREE.Mesh(new THREE.SphereGeometry(1400, 32, 16), ceuMat);
-  ceu.renderOrder = -1;
+  // a ordem dos opacos, para a placa de vídeo não calcular pontos que outra coisa vai cobrir: o teto, a casa, o chão
+  // e o céu. Quando um piso empata com o chão na profundidade, o LessDepth do chão deixa o piso ganhar
+  ceu.renderOrder = 2;
   cena.add(ceu);
 
   const hemi = new THREE.HemisphereLight(0xdcebff, 0x8c8a6e, 0.55);
@@ -1949,8 +2017,9 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
   cena.add(hemi, sol, sol.target);
 
   const chao = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: '#b7c69c', roughness: 1 }));
+    new THREE.MeshStandardMaterial({ color: '#b7c69c', roughness: 1, depthFunc: THREE.LessDepth }));
   chao.receiveShadow = true;
+  chao.renderOrder = 1;
   cena.add(chao);
 
   const grade = (() => {
@@ -1981,7 +2050,7 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
     folha: new THREE.MeshStandardMaterial({ color: '#9b6b45', roughness: 0.7 }),
     brise: new THREE.MeshStandardMaterial({ color: '#d9d6cf', roughness: 0.9 }),
     tronco: new THREE.MeshStandardMaterial({ color: '#7a5638', roughness: 0.9 }),
-    copa: new THREE.MeshStandardMaterial({ color: '#5d8e43', roughness: 0.9, flatShading: true }),
+    copa: new THREE.MeshStandardMaterial({ color: '#5d8e43', roughness: 0.9 }),
     fantasma: new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
     contorno: new THREE.LineBasicMaterial({ color: '#2b2f36', transparent: true, opacity: 0.6 }),
     beiral: new THREE.LineDashedMaterial({ color: '#2b2f36', dashSize: 0.25, gapSize: 0.18, transparent: true, opacity: 0.55 }),
@@ -2000,7 +2069,7 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
   }
   function matVidro(id) {
     const v = S.MATERIAIS[id] || S.MATERIAIS['vidro-simples'];
-    return matCor(v.cor, { transparent: true, opacity: 0.3, roughness: 0.08, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide });
+    return matCor(v.cor, { transparent: true, opacity: 0.3, roughness: 0.08, metalness: 0.1, depthWrite: false });
   }
 
   function limpar(grupo) {
@@ -2094,6 +2163,7 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
         const teto = new THREE.Mesh(geo, matCor(corTeto));
         teto.position.y = H + cob.esp;
         teto.castShadow = true; teto.receiveShadow = true;
+        teto.renderOrder = -1;
         teto.userData = { tipo: 'teto', corReal: teto.material };
         telhados.push(teto);
         grpCasa.add(teto);
@@ -2116,6 +2186,7 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
       const tronco = new THREE.Mesh(new THREE.CylinderGeometry(f.tronco.r1, f.tronco.r0, f.tronco.alt, 8), MAT.tronco);
       tronco.position.y = f.tronco.alt / 2;
       const copa = new THREE.Mesh(new THREE.IcosahedronGeometry(f.copa.r, 1), MAT.copa);
+      copa.geometry.computeVertexNormals();   // facetas pelas normais: a copa usa o mesmo shader das paredes
       copa.scale.y = f.copa.achat;
       copa.position.y = f.copa.y;
       for (const o of [tronco, copa]) { o.castShadow = true; o.receiveShadow = true; o.userData = dados; g.add(o); }
@@ -2162,7 +2233,9 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
     caixa(g, f, ab.alt, prof, u + ab.larg / 2 - f / 2, v0 + ab.alt / 2, 0, MAT.caixilho, dados);
     const vaoAlt = ab.alt - f - (v0 > 0.001 ? f : 0), vaoY = (v0 > 0.001 ? v0 + f : v0) + vaoAlt / 2;
     if (tipo.vidro) {
-      const vidro = new THREE.Mesh(new THREE.PlaneGeometry(ab.larg - 2 * f, vaoAlt), matVidro(ab.vidro));
+      // caixa quase sem espessura: num plano com DoubleSide o three compila dois shaders e desenha cada vidro duas
+      // vezes. Com espessura 0 o three erra a normal de uma das faces e o vidro visto por dentro fica claro demais
+      const vidro = new THREE.Mesh(new THREE.BoxGeometry(ab.larg - 2 * f, vaoAlt, 1e-6), matVidro(ab.vidro));
       vidro.position.set(u, vaoY, 0);
       vidro.castShadow = false; vidro.receiveShadow = false;
       vidro.userData = dados;
@@ -2195,7 +2268,14 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
   }
 
   // ---------- Sol ----------
-  let diaInfo = null;
+  let diaInfo = null, chaveDia = '';
+  const MAT_SOL = {
+    rosa: new THREE.LineBasicMaterial({ color: '#2b2f36', transparent: true, opacity: 0.35 }),
+    marcas: new THREE.LineBasicMaterial({ color: '#2b2f36', transparent: true, opacity: 0.45 }),
+    arco: new THREE.LineBasicMaterial({ color: '#f29a1b' }),
+    sombra: new THREE.LineDashedMaterial({ color: '#f29a1b', dashSize: 0.3, gapSize: 0.25, transparent: true, opacity: 0.7 }),
+    hora: new THREE.MeshBasicMaterial({ color: '#f29a1b' }),
+  };
   const discoSol = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), new THREE.MeshBasicMaterial({ color: '#ffd45a', toneMapped: false }));
   cena.add(discoSol);
 
@@ -2204,19 +2284,25 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
   function construirSol() {
     limpar(grpSol);
     const loc = est.modelo.local, R = raioTraj(), c = new THREE.Vector3(limites.ccx, 0, limites.ccz);
-    diaInfo = S.diaSolar(est.data, loc.lat, loc.lon, loc.fuso);
+    // o dia do sol só muda com a data e o lugar; mexer na casa chama esta função a cada movimento
+    const chave = [est.data, loc.lat, loc.lon, loc.fuso].join();
+    if (chave !== chaveDia) {
+      chaveDia = chave;
+      diaInfo = S.diaSolar(est.data, loc.lat, loc.lon, loc.fuso);
+      estacoes();
+    }
     luz.diaSujo = true;
     // rosa dos ventos: círculo no chão com marcas a cada 15°
     const pts = [];
     for (let i = 0; i <= 96; i++) { const a = i / 96 * Math.PI * 2; pts.push(new THREE.Vector3(c.x + Math.cos(a) * R, 0.02, c.z + Math.sin(a) * R)); }
-    const circ = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#2b2f36', transparent: true, opacity: 0.35 }));
+    const circ = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), MAT_SOL.rosa);
     grpSol.add(circ);
     const marcas = [];
     for (let k = 0; k < 24; k++) {
       const b = (k * 15 + loc.norte) * RAD, r0 = k % 6 === 0 ? R * 0.94 : R * 0.97;
       marcas.push(new THREE.Vector3(c.x + Math.sin(b) * r0, 0.02, c.z - Math.cos(b) * r0), new THREE.Vector3(c.x + Math.sin(b) * R, 0.02, c.z - Math.cos(b) * R));
     }
-    grpSol.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(marcas), new THREE.LineBasicMaterial({ color: '#2b2f36', transparent: true, opacity: 0.45 })));
+    grpSol.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(marcas), MAT_SOL.marcas));
     // trajetória do sol no dia
     const arco = [];
     const tr = diaInfo.trajetoria;
@@ -2234,24 +2320,24 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
       arco.push(new THREE.Vector3(c.x + d[0] * R, d[1] * R, c.z + d[2] * R));
     }
     if (arco.length > 1) {
-      grpSol.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(arco), new THREE.LineBasicMaterial({ color: '#f29a1b' })));
+      grpSol.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(arco), MAT_SOL.arco));
       const sombraArco = arco.map((v) => new THREE.Vector3(v.x, 0.025, v.z));
-      grpSol.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(sombraArco), new THREE.LineDashedMaterial({ color: '#f29a1b', dashSize: 0.3, gapSize: 0.25, transparent: true, opacity: 0.7 })).computeLineDistances());
+      grpSol.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(sombraArco), MAT_SOL.sombra).computeLineDistances());
     }
     horasTraj = [];
+    const geoHora = new THREE.SphereGeometry(R * 0.012, 10, 6);
     for (let h = 0; h < 24; h++) {
       const p = S.posicaoSol(S.instanteLocal(est.data, h, loc.fuso), loc.lat, loc.lon);
       if (p.altitude < 2 * RAD) continue;
       const d = S.direcaoSol(p.altitude, p.azimute, loc.norte);
       const pos = new THREE.Vector3(c.x + d[0] * R, d[1] * R, c.z + d[2] * R);
-      const bola = new THREE.Mesh(new THREE.SphereGeometry(R * 0.012, 10, 6), new THREE.MeshBasicMaterial({ color: '#f29a1b' }));
+      const bola = new THREE.Mesh(geoHora, MAT_SOL.hora);
       bola.position.copy(pos);
       grpSol.add(bola);
       horasTraj.push({ h, pos });
     }
     discoSol.scale.setScalar(R * 0.03);
     grpSol.visible = est.trajetoria;
-    estacoes();
     atualizarSol();
     rotulosFixos();
   }
@@ -2289,6 +2375,7 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
     // as nuvens tiram força do sol (e das sombras) e deixam o céu mais claro e cinza
     const dia = passo(-8, 6, altG), nuvens = NUVENS[est.ceu] || 0, forte = passo(-0.8, 9, altG) * (1 - nuvens);
     sol.intensity = 2.1 * forte;
+    renderer.shadowMap.needsUpdate = forte > 0; // com o sol apagado não há sombra para refazer
     sol.color.set('#ffab62').lerp(tmpB.set('#fff4e4'), passo(0, 28, altG));
     hemi.intensity = (0.2 + 0.58 * dia) * (1 + 0.7 * nuvens);
     hemi.color.set('#46598c').lerp(tmpB.set('#dcebff'), dia);
@@ -2642,7 +2729,8 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
     luz.mapa = null;
     if (est.mapa) {
       const comodos = est.der.comodos, passo = comodos.reduce((t, c) => t + c.area, 0) > 110 ? 0.5 : 0.25;
-      const salas = comodos.map((c) => {
+      // ao arrastar a casa o mapa fica em branco (adiado), e a grade só é montada quando o arrasto acaba
+      const salas = (est.arrasto ? [] : comodos).map((c) => {
         const grade = S.gradeDoComodo(est.modelo, c, passo), n = grade.nx * grade.nz;
         const dados = new Uint8Array(n * 4), tex = new THREE.DataTexture(dados, grade.nx, grade.nz);
         tex.magFilter = tex.minFilter = THREE.LinearFilter;
@@ -2666,13 +2754,14 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
         }
         return { c, grade, dados, tex, malha, fonte, feitos: 0, pronta: false, pc: null, valores: new Float32Array(grade.pontos.length), resumo: null };
       });
-      luz.mapa = { salas, total: salas.reduce((t, s) => t + s.grade.pontos.length, 0), feitos: 0 };
+      luz.mapa = { salas, adiado: !!est.arrasto, total: est.arrasto ? 1 : salas.reduce((t, s) => t + s.grade.pontos.length, 0), feitos: 0 };
     }
     atualizarLegenda();
   }
 
   // prepara mais alguns pontos do mapa a cada quadro, um cômodo de cada vez, sem travar a tela
   function avancarMapa() {
+    if (luz.mapa && luz.mapa.adiado && !est.arrasto) reiniciarMapa();
     const mp = luz.mapa;
     if (!mp || mp.feitos >= mp.total || est.arrasto) return;
     const prep = prepLuz(), fim = performance.now() + 12;
@@ -2855,6 +2944,7 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
   }
 
   function destacar() {
+    desenhado = retrato();
     limpar(grpSobre);
     if (est.hover && JSON.stringify(est.hover) !== JSON.stringify(est.sel)) realce(est.hover, MAT_HOVER);
     if (est.sel) realce(est.sel, MAT_SEL);
@@ -3242,8 +3332,19 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
     pairar(e);
   }
 
+  // Passear com o cursor só redesenha quando muda algo na tela: dentro do mesmo cômodo, ou no mesmo ponto da
+  // grade, não há o que refazer. desenhado é o retrato do que destacar pôs na tela por último.
+  let desenhado = '';
+  const retrato = () => {
+    const f = est.fantasma;
+    return JSON.stringify([est.hover, est.noPerto, est.cursor, f && [f.tipo, f.ponto, f.parede, f.pos, f.ok]]);
+  };
   function pairar(e) {
-    const f = est.ferramenta;
+    mirar(e);
+    if (retrato() !== desenhado) destacar();
+  }
+  function mirar(e) {
+    const f = est.ferramenta, fAntes = est.fantasma;
     est.fantasma = null; est.noPerto = null;
     if (f === 'selecionar') {
       const p = pontoChao(e);
@@ -3251,7 +3352,6 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
       const h = est.noPerto ? null : escolher(e);
       if (JSON.stringify(h) !== JSON.stringify(est.hover)) est.hover = h;
       canvas.style.cursor = est.noPerto ? 'move' : (h ? 'pointer' : 'grab');
-      destacar();
       return;
     }
     est.hover = null;
@@ -3279,13 +3379,13 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
       const p = pontoChao(e);
       if (p) {
         est.fantasma = { tipo: 'medidor', ponto: [S.mm(Math.round(p[0] / est.grade) * est.grade), S.mm(Math.round(p[1] / est.grade) * est.grade)] };
-        sondar();
+        if (fAntes && fAntes.tipo === 'medidor' && S.dist(fAntes.ponto, est.fantasma.ponto) < 1e-6) est.fantasma = fAntes; // mesma leitura
+        else sondar();
       }
     } else if (f === 'regua') {
       const p = pontoChao(e);
       if (p) est.cursor = S.encaixar(p, encaixeDaRegua(e, est.reguaIni, null));
     }
-    destacar();
   }
 
   function arrastar(e) {
@@ -3963,23 +4063,32 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
     est.data = d;
     inpData.value = d;
-    estacoes();
     construirSol();
     salvar();
   }
   function alternarPlay() {
     est.tocando = !est.tocando;
+    tAnt = performance.now(); // o tempo parado não conta
+    pedir();
     $('play-ico').innerHTML = est.tocando ? '<path d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/>' : '<path d="M4 2.5v11l9-5.5z"/>';
     $('play').setAttribute('aria-label', est.tocando ? 'Pausar' : 'Animar o dia');
     if (est.tocando && diaInfo && diaInfo.nascer != null && (est.hora > diaInfo.por + 0.25 || est.hora < diaInfo.nascer - 0.5)) est.hora = diaInfo.nascer - 0.25;
   }
 
   // ---------- Laço de desenho ----------
-  let sujo = true, tAnt = performance.now(), ultimoTexto = 0;
-  function pedir() { sujo = true; }
-  function laco(t) {
+  // Só há quadro agendado quando alguém pede, o dia está animando ou o mapa está em conta: parada, a página não
+  // gasta processador.
+  let sujo = false, agendado = false, tAnt = 0, ultimoTexto = 0;
+  function pedir() { sujo = true; agendar(); }
+  function agendar() {
+    if (agendado) return;
+    agendado = true;
     requestAnimationFrame(laco);
-    const dt = Math.min(0.1, (t - tAnt) / 1000);
+  }
+  function laco(t) {
+    agendado = false;
+    if (est.tocando || (luz.mapa && luz.mapa.feitos < luz.mapa.total)) agendar();
+    const dt = Math.max(0, Math.min(0.1, (t - tAnt) / 1000));
     tAnt = t;
     if (est.tocando) {
       est.hora += dt * est.vel;
@@ -4033,8 +4142,10 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
   canvas.addEventListener('dblclick', () => { if (est.cadeia) terminarCadeia(); });
   window.addEventListener('keydown', aoTeclar);
   window.addEventListener('resize', tamanho);
-  ctlPlanta.addEventListener('change', () => { pedir(); if (est.cursor || est.noPerto) destacar(); });
-  ctl3d.addEventListener('change', pedir);
+  // a placa de vídeo reiniciou: as sombras se perderam com o resto
+  canvas.addEventListener('webglcontextrestored', () => { renderer.shadowMap.needsUpdate = true; pedir(); });
+  // a marca do ponto de encaixe tem tamanho fixo na tela, então acompanha o zoom
+  for (const k of [ctlPlanta, ctl3d]) k.addEventListener('change', () => { pedir(); if (est.cursor || est.noPerto) destacar(); });
 
   // alturas dos painéis em variáveis CSS, para o celular empilhar tudo sem sobrepor
   const raiz = document.documentElement.style;
@@ -4074,11 +4185,10 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
   enquadrar();
   mudarVista(est.vista);
   mudarFerramenta('selecionar');
-  estacoes();
   mostrarHora();
   montarPainel();
   atualizarBotoesHist();
-  requestAnimationFrame(laco);
+  pedir();
   window.casaAoSol = { est, S, luz, aplicar, mudarVista, mudarFerramenta, selecionar, construirSol, atualizarSol, enquadrar, pedir, mudarData, mostrarHora, cam, canvas,
     paraTela: (x, y, z) => { const v = new THREE.Vector3(x, y, z).project(cam()); return [(v.x + 1) / 2 * canvas.clientWidth, (1 - v.y) / 2 * canvas.clientHeight]; } };
 })();
