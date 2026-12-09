@@ -1110,17 +1110,21 @@ const CasaSim = (function () {
     return res;
   }
 
-  // a laje: fica em cima das paredes mais altas dos cômodos cobertos. null quando a casa não tem cobertura
+  // a laje: fica em cima das paredes mais altas dos cômodos cobertos. null quando a casa não tem cobertura.
+  // semZona(z) é a laje que sobra se a zona z ficar descoberta, com o beiral dos cômodos vizinhos
   function cobertura(m, der, ClipperLib) {
     const cob = m.cobertura;
     if (!cob || cob.tipo === 'nenhuma') return null;
-    const cobertos = der.comodos.filter((c) => c.coberto), corpo = m.paredes.filter((w) => !ehDivisa(w));
-    const espMax = corpo.reduce((s, w) => Math.max(s, w.esp), 0.1);
-    const nos = new Set();
-    for (const c of cobertos) for (const p of c.pontos.concat(...c.furos)) nos.add(chave(p));
-    const altas = corpo.filter((w) => nos.has(chave(w.a)) && nos.has(chave(w.b)));
-    const H = altas.length ? Math.max(...altas.map((w) => w.alt)) : m.padrao.alt;
-    return { H, esp: cob.esp, poligonos: poligonosCobertura(cobertos, cob.beiral + espMax / 2, ClipperLib) };
+    const corpo = m.paredes.filter((w) => !ehDivisa(w)), espMax = corpo.reduce((s, w) => Math.max(s, w.esp), 0.1);
+    const laje = (cobertos) => {
+      const nos = new Set();
+      for (const c of cobertos) for (const p of c.pontos.concat(...c.furos)) nos.add(chave(p));
+      const altas = corpo.filter((w) => nos.has(chave(w.a)) && nos.has(chave(w.b)));
+      const H = altas.length ? Math.max(...altas.map((w) => w.alt)) : m.padrao.alt;
+      return { H, esp: cob.esp, poligonos: poligonosCobertura(cobertos, cob.beiral + espMax / 2, ClipperLib) };
+    };
+    const cobertos = der.comodos.filter((c) => c.coberto);
+    return Object.assign(laje(cobertos), { semZona: (z) => laje(cobertos.filter((c) => c.zona !== z)) });
   }
 
   // ===== Formas que o desenho e a conta de luz dividem =====
@@ -1361,26 +1365,59 @@ const CasaSim = (function () {
     return s * ceu.k;
   }
 
+  // A parte de uma folha de vidro por onde o sensor enxerga para fora: [u0, u1, v0, v1] no plano do vidro, ou
+  // null. O vão nas duas faces da parede e o caixilho nas duas faces dele são retângulos; vistos do sensor, cada
+  // um cai no plano do vidro como outro retângulo, e o que se enxerga é o que sobra de todos juntos.
+  function recorteDoVidro(w, v, folha, ou, oy, on) {
+    if (Math.abs(on) < 1e-6) return null; // sensor no plano do vidro
+    const r = [folha[0], folha[1], Math.max(v.gv0, oy), v.gv1]; // o sensor olha para cima
+    const corta = (n, u0, u1, v0, v1) => {
+      const k = (on - n) / on;
+      if (k <= 1e-9) return; // essa face ficou atrás do sensor
+      r[0] = Math.max(r[0], ou + (u0 - ou) / k); r[1] = Math.min(r[1], ou + (u1 - ou) / k);
+      r[2] = Math.max(r[2], oy + (v0 - oy) / k); r[3] = Math.min(r[3], oy + (v1 - oy) / k);
+    };
+    for (const n of [w.n0, w.n1]) corta(n, v.u0, v.u1, v.v0, v.v1);
+    for (const n of [-v.pf, v.pf]) corta(n, v.g0, v.g1, v.gv0, v.gv1);
+    return r[1] - r[0] > 1e-4 && r[3] - r[2] > 1e-4 ? r : null;
+  }
+
+  // pontos dentro de um quadradinho, espalhados de um jeito que nenhuma linha reta pega vários de uma vez:
+  // a borda de um beiral cai entre eles com erro de 1/13 do lado
+  const MIUDOS = Array.from({ length: 13 }, (_, k) => [(k + 0.5) / 13, (k * 5 % 13 + 0.5) / 13]);
+
   // o céu que o sensor de um medidor enxerga. Só muda quando a casa muda, não com a hora.
-  function prepararMedidor(cena, med) {
+  // pc é a zona coberta onde ele está (comodoDaLuz), se houver
+  function prepararMedidor(cena, med, pc) {
     const p = [med.pos[0], med.alt, med.pos[1]], am = [];
+    // numa zona aberta, tampado é o céu que o sensor veria a mais se ela não tivesse laje: o limite da refletida
+    const tampado = pc && pc.semLaje ? [] : null;
     // céu visto direto, sem vidro no caminho (ao ar livre, num pátio, numa casa sem cobertura)
     for (const d of HEMI_CEU) {
       const r = tracar(cena, p, d);
-      if (r.t > 0 && r.primeira === null) am.push(d[0], d[1], d[2], Math.PI / N_CEU);
+      if (r.t > 0 && r.primeira === null) { am.push(d[0], d[1], d[2], Math.PI / N_CEU); continue; }
+      if (!tampado) continue;
+      const s = tracar(pc.semLaje, p, d);
+      if (s.t > 0 && s.primeira === null) tampado.push(d[0], d[1], d[2], Math.PI / N_CEU);
     }
-    // céu visto pelos vidros: cada folha de vidro é varrida em quadradinhos, e cada direção fica com o
-    // primeiro vidro que ela cruza, para não contar duas vezes
+    // céu visto pelos vidros: o pedaço de cada folha que o sensor enxerga é varrido em quadradinhos, e cada
+    // direção fica com o primeiro vidro que ela cruza, para não contar duas vezes
     const sub = [0, 0, 0, 0];
-    for (const w of cena.paredes) for (const v of w.vaos) for (const [f0, f1] of v.tv ? v.folhas : []) {
-      const nu = Math.max(2, Math.min(16, Math.ceil((f1 - f0) / 0.12))), nv = Math.max(2, Math.min(20, Math.ceil((v.gv1 - v.gv0) / 0.12)));
-      const pu = (f1 - f0) / nu, pv = (v.gv1 - v.gv0) / nv, area = pu * pv;
+    for (const w of cena.paredes) for (const v of w.vaos) for (const folha of v.tv ? v.folhas : []) {
+      const rx = p[0] - w.ax, rz = p[2] - w.az, ou = rx * w.dx + rz * w.dz, on = rz * w.dx - rx * w.dz;
+      const rec = recorteDoVidro(w, v, folha, ou, p[1], on);
+      if (!rec) continue;
+      const [a0, a1, b0, b1] = rec;
+      // quanto mais perto o vidro, menores os quadradinhos
+      const perto = Math.hypot(on, Math.max(0, a0 - ou, ou - a1), b0 - p[1]), lado = Math.max(0.03, Math.min(0.25, perto / 6));
+      const nu = Math.max(3, Math.min(24, Math.ceil((a1 - a0) / lado))), nv = Math.max(3, Math.min(24, Math.ceil((b1 - b0) / lado)));
+      const pu = (a1 - a0) / nu, pv = (b1 - b0) / nv, area = pu * pv;
       // o ponto (u, y) do vidro, valendo a área a: direção e peso vão para saida[k..k+3]; peso 0 se o céu não aparece ali
       const amostra = (u, y, a, saida, k) => {
         let dx = w.ax + w.dx * u - p[0], dy = y - p[1], dz = w.az + w.dz * u - p[2];
         const r2 = dx * dx + dy * dy + dz * dz, r = Math.sqrt(r2);
         saida[k + 3] = 0;
-        if (dy <= 0 || r < 1e-3) return 0; // o sensor olha para cima
+        if (dy <= 0 || r < 1e-3) return 0;
         dx /= r; dy /= r; dz /= r;
         const res = tracar(cena, p, [dx, dy, dz]);
         if (res.t <= 0 || res.primeira !== v.id) return 0;
@@ -1390,24 +1427,28 @@ const CasaSim = (function () {
       const centros = new Float64Array(nu * nv * 4);
       let algum = false;
       for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
-        if (amostra(f0 + (i + 0.5) * pu, v.gv0 + (j + 0.5) * pv, area, centros, (i * nv + j) * 4) > 0) algum = true;
+        if (amostra(a0 + (i + 0.5) * pu, b0 + (j + 0.5) * pv, area, centros, (i * nv + j) * 4) > 0) algum = true;
       }
       if (!algum) continue;
       const passa = (k) => centros[k * 4 + 3] > 0;
       for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
-        // onde a vista muda (a beirada do vidro, que o rebaixo da parede esconde de lado, e a borda de uma
-        // sombra), o quadradinho é refeito em nove
+        // onde a vista muda (a sombra de um beiral, de uma árvore) e na beirada do recorte, o quadradinho é
+        // refeito em pontos miúdos
         const k = i * nv + j, eu = passa(k);
         const borda = i === 0 || j === 0 || i === nu - 1 || j === nv - 1 ||
           passa(k - 1) !== eu || passa(k + 1) !== eu || passa(k - nv) !== eu || passa(k + nv) !== eu;
         if (!borda) { if (eu) am.push(centros[k * 4], centros[k * 4 + 1], centros[k * 4 + 2], centros[k * 4 + 3]); continue; }
-        for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) {
-          if (amostra(f0 + (i + (a + 0.5) / 3) * pu, v.gv0 + (j + (b + 0.5) / 3) * pv, area / 9, sub, 0) > 0) am.push(sub[0], sub[1], sub[2], sub[3]);
+        for (const [a, b] of MIUDOS) {
+          if (amostra(a0 + (i + a) * pu, b0 + (j + b) * pv, area / MIUDOS.length, sub, 0) > 0) am.push(sub[0], sub[1], sub[2], sub[3]);
         }
       }
     }
-    return { p, amostras: am };
+    return { p, amostras: am, tampado };
   }
+
+  // A refletida é uma média da zona inteira. Numa zona aberta (um corredor, uma varanda) essa média erra muito
+  // perto da boca e no fundo, então ali ela não passa do céu que a laje tampa: cobrir uma área nunca a clareia.
+  function limitarRefletida(refletida, tampado) { return tampado === null ? refletida : Math.min(refletida, tampado); }
 
   // A luz que entra numa zona e as superfícies que a espalham lá dentro. A zona é um cômodo coberto, ou
   // vários ligados por divisas. A luz entra pelos vidros e pelas divisas que dão para fora da zona (a frente
@@ -1417,7 +1458,7 @@ const CasaSim = (function () {
     for (const w of m.paredes) { porPontas.set(chave(w.a) + '|' + chave(w.b), w); porPontas.set(chave(w.b) + '|' + chave(w.a), w); }
     const naZona = (p) => membros.some((c) => dentroDoComodo(p, c));
     const amostras = [], pontosSol = [];
-    let areaParedes = 0, refParedes = 0, solo = 0;
+    let areaParedes = 0, refParedes = 0, solo = 0, aberta = false;
     for (const comodo of membros) for (const anel of [comodo.pontos].concat(comodo.furos)) {
       for (let i = 0; i < anel.length; i++) {
         const w = porPontas.get(chave(anel[i]) + '|' + chave(anel[(i + 1) % anel.length]));
@@ -1443,6 +1484,7 @@ const CasaSim = (function () {
           if (w.alt < H - 0.05 && !interna) vaos = vaos.concat([{ aberto: true, tv: 1, u0: 0, u1: L, v0: w.alt, v1: H, gv0: w.alt, gv1: H, folhas: [[0, L]] }]);
         }
         for (const v of vaos) {
+          if (v.aberto) aberta = true;
           const areaVao = (v.u1 - v.u0) * (v.v1 - v.v0);
           // o vão aberto não devolve nada: a luz que bate nele vai embora
           areaParedes += areaVao; refParedes += areaVao * (v.aberto ? 0 : v.tv ? REFLETE.vidro : REFLETE.porta);
@@ -1487,6 +1529,7 @@ const CasaSim = (function () {
     const refTeto = membros.reduce((t, c) => t + c.area * (TETOS[c.teto] || TETOS.claro).ref, 0) / A;
     return {
       amostras, pontosSol, solo, membros, refPiso,
+      semLaje: aberta ? Object.assign({}, cena, { teto: cena.teto.semZona(membros[0].zona) }) : null,
       refParede: areaParedes ? refParedes / areaParedes : 0,
       area: 2 * A + areaParedes,
       refMedia: (A * refPiso + A * refTeto + refParedes) / (2 * A + areaParedes),
@@ -1495,7 +1538,8 @@ const CasaSim = (function () {
     };
   }
 
-  // luz refletida dentro do cômodo, tratada como igual em todos os pontos dele: o fluxo que entra,
+  // luz refletida dentro do cômodo, tratada como igual em todos os pontos dele (menos onde limitarRefletida
+  // corta): o fluxo que entra,
   // depois do primeiro rebate, espalhado por todas as superfícies e somado nos rebates seguintes
   function luzRefletida(cena, pc, ceu) {
     // primeiro rebate: o céu bate no piso e na metade de baixo das paredes; o chão de fora, no teto e na de cima
@@ -1519,6 +1563,7 @@ const CasaSim = (function () {
     let sol = 0;
     if (ceu.normal > 0 && ceu.sol[1] > 0) sol = ceu.normal * ceu.sol[1] * tracar(cena, pm.p, ceu.sol).t;
     const doCeu = somaCeu(ceu, pm.amostras);
+    refletida = limitarRefletida(refletida, pm.tampado && somaCeu(ceu, pm.tampado));
     return { sol, ceu: doCeu, refletida, total: sol + doCeu + refletida };
   }
 
@@ -1536,7 +1581,8 @@ const CasaSim = (function () {
   function prepararLuz(m, der, cob) {
     const prep = { cena: cenaLuz(m, der, cob), comodos: new Map(), medidores: [] };
     for (const med of m.medidores || []) {
-      prep.medidores.push({ id: med.id, pm: prepararMedidor(prep.cena, med), comodo: comodoDaLuz(prep, m, der, med.pos) });
+      const comodo = comodoDaLuz(prep, m, der, med.pos);
+      prep.medidores.push({ id: med.id, pm: prepararMedidor(prep.cena, med, comodo), comodo });
     }
     return prep;
   }
@@ -1553,7 +1599,7 @@ const CasaSim = (function () {
   // leitura num ponto solto, aproveitando a cena preparada (a sonda que segue o cursor)
   function sondarLuz(prep, m, der, med, ceu) {
     const pc = comodoDaLuz(prep, m, der, med.pos);
-    return lerMedidor(prep.cena, prepararMedidor(prep.cena, med), ceu, pc ? luzRefletida(prep.cena, pc, ceu) : 0);
+    return lerMedidor(prep.cena, prepararMedidor(prep.cena, med, pc), ceu, pc ? luzRefletida(prep.cena, pc, ceu) : 0);
   }
 
   // fração do céu que o ponto aproveita: a luz que ele receberia de um céu todo igual, sobre a de um ponto ao ar livre
@@ -1705,18 +1751,20 @@ const CasaSim = (function () {
   }
 
   // prepara um ponto do mapa, com a mesma conta de um medidor: quanto de cada pedaço do céu chega nele
-  function prepararPonto(cena, ponto, alt) {
-    const pm = prepararMedidor(cena, { pos: [ponto.x, ponto.z], alt }), am = pm.amostras;
-    const coef = new Float32Array(N_PEDACOS);
-    for (let i = 0; i < am.length; i += 4) coef[pedacoDoCeu(am[i], am[i + 1], am[i + 2])] += am[i + 3];
-    ponto.p = pm.p; ponto.coef = coef;
+  function prepararPonto(cena, ponto, alt, pc) {
+    const pm = prepararMedidor(cena, { pos: [ponto.x, ponto.z], alt }, pc);
+    const juntar = (am) => {
+      const coef = new Float32Array(N_PEDACOS);
+      for (let i = 0; i < am.length; i += 4) coef[pedacoDoCeu(am[i], am[i + 1], am[i + 2])] += am[i + 3];
+      return coef;
+    };
+    ponto.p = pm.p; ponto.coef = juntar(pm.amostras); ponto.tampado = pm.tampado && juntar(pm.tampado);
   }
 
-  // luz num ponto preparado: sol direto mais céu (a refletida é do cômodo e entra por fora)
-  function lerPonto(cena, ponto, ceu, lum) {
-    let e = 0;
-    const coef = ponto.coef;
-    for (let k = 0; k < N_PEDACOS; k++) e += coef[k] * lum[k];
+  // luz total num ponto preparado; refletida é a do cômodo (luzRefletida)
+  function lerPonto(cena, ponto, ceu, lum, refletida) {
+    const soma = (coef) => { let e = 0; for (let k = 0; k < N_PEDACOS; k++) e += coef[k] * lum[k]; return e; };
+    let e = soma(ponto.coef) + limitarRefletida(refletida, ponto.tampado && soma(ponto.tampado));
     if (ceu.normal > 0 && ceu.sol[1] > 0) e += ceu.normal * ceu.sol[1] * tracar(cena, ponto.p, ceu.sol).t;
     return e;
   }
@@ -2630,13 +2678,13 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
     const prep = prepLuz(), fim = performance.now() + 12;
     for (const s of mp.salas) {
       if (s.pronta) continue;
+      if (!s.feitos) s.pc = S.comodoDaLuz(prep, est.modelo, est.der, s.c.centro);
       while (s.feitos < s.grade.pontos.length && performance.now() < fim) {
-        S.prepararPonto(prep.cena, s.grade.pontos[s.feitos++], S.ALT_MEDIDOR);
+        S.prepararPonto(prep.cena, s.grade.pontos[s.feitos++], S.ALT_MEDIDOR, s.pc);
         mp.feitos++;
       }
       if (s.feitos < s.grade.pontos.length) break;
       s.pronta = true;
-      s.pc = S.comodoDaLuz(prep, est.modelo, est.der, s.c.centro);
       // só o cômodo que ficou pronto pede um desenho novo: enquanto a conta anda, a tela fica parada e sobra
       // tempo para ela
       luz.suja = true;
@@ -2654,7 +2702,7 @@ if (typeof module !== 'undefined') module.exports = CasaSim;
       const refletida = s.pc ? S.luzRefletida(barreiras, s.pc, ceu) : 0;
       let soma = 0, min = Infinity, max = 0, acima = 0;
       pontos.forEach((p, k) => {
-        const v = S.lerPonto(barreiras, p, ceu, lum) + refletida;
+        const v = S.lerPonto(barreiras, p, ceu, lum, refletida);
         s.valores[k] = v;
         soma += v; min = Math.min(min, v); max = Math.max(max, v);
         if (v >= LIMIAR_LUX) acima++;
